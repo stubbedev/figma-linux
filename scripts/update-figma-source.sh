@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pin nix/source.json to the Figma release currently listed in RELEASES.
+# Pin nix/source.json to the Figma release the current Windows installer ships.
+# The installer is the source of truth: the RELEASES manifest can lag behind it.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -11,7 +12,8 @@ readonly FIGMA_PACKAGE_URL_BASE='https://desktop.figma.com/win/build'
 # Usage: update_figma_source SOURCE_JSON WORK_DIR
 update_figma_source() {
 	local source_json=$1 work=$2 latest current
-	latest=$(figma_fetch_manifest_version "$FIGMA_RELEASES_URL")
+	figma_download_installer "$FIGMA_EXE_URL" "$work/$figma_exe_filename"
+	latest=$(figma_version_from_nupkg "$(figma_installer_nupkg "$work/$figma_exe_filename")")
 	current=$(jq -er '.version' "$source_json")
 	if [[ $latest == "$current" ]]; then
 		echo "Figma $current is the latest release"

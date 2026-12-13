@@ -22,26 +22,39 @@ async function nupkg(name, exeContents) {
   return file;
 }
 
+async function installer(version) {
+  const dir = await fs.mkdtemp(path.join(temp, 'installer '));
+  await fs.writeFile(path.join(dir, `Figma-${version}-full.nupkg`), 'nested package');
+  const file = path.join(dir, 'FigmaSetup.exe');
+  await exec('7z', ['a', '-tzip', file, `Figma-${version}-full.nupkg`], { cwd: dir });
+  return file;
+}
+
 async function update(latest, fixture) {
   const dir = await fs.mkdtemp(path.join(temp, 'run '));
   const source = path.join(dir, 'source.json');
   await fs.writeFile(source, JSON.stringify(pinned, null, 2) + '\n');
   await fs.mkdir(path.join(dir, 'work'));
   const run = exec('bash', ['-c', `source "$1"
-    figma_fetch_manifest_version() { [[ $1 == https://desktop.figma.com/win/RELEASES ]] && echo "$LATEST"; }
+    figma_fetch_manifest_version() { echo 'The RELEASES manifest must not decide the version' >&2; return 1; }
     figma_download_installer() {
-      [[ -n $FIXTURE ]] || { echo 'Unexpected download' >&2; return 1; }
-      [[ $1 == "https://desktop.figma.com/win/build/Figma-$LATEST-full.nupkg" ]] && cp -- "$FIXTURE" "$2"
+      case $1 in
+        https://desktop.figma.com/win/FigmaSetup.exe) cp -- "$INSTALLER" "$2" ;;
+        "https://desktop.figma.com/win/build/Figma-$LATEST-full.nupkg")
+          [[ -n $FIXTURE ]] || { echo 'Unexpected package download' >&2; return 1; }
+          cp -- "$FIXTURE" "$2" ;;
+        *) echo "Unexpected download: $1" >&2; return 1 ;;
+      esac
     }
     update_figma_source "$2" "$3"`, 'test', script, source, path.join(dir, 'work')],
-  { env: { ...process.env, LATEST: latest, FIXTURE: fixture ?? '' } });
+  { env: { ...process.env, LATEST: latest, FIXTURE: fixture ?? '', INSTALLER: await installer(latest) } });
   return { run, read: async () => JSON.parse(await fs.readFile(source, 'utf8')) };
 }
 
 before(async () => { temp = await fs.mkdtemp(path.join(os.tmpdir(), 'figma source ')); });
 after(async () => { await fs.rm(temp, { recursive: true, force: true }); });
 
-test('a new release pins its version, versioned URL, hash and embedded Electron', async () => {
+test('the installer release pins its version, versioned URL, hash and embedded Electron', async () => {
   const fixture = await nupkg('Figma-127.0.0-full.nupkg', 'MZ... Chrome/150.0 Electron/45.1.2 Safari/537.36 ...');
   const { run, read } = await update('127.0.0', fixture);
   const { stdout } = await run;
@@ -53,7 +66,7 @@ test('a new release pins its version, versioned URL, hash and embedded Electron'
   assert.match(stdout, /Updated Figma 126\.12\.8 -> 127\.0\.0 \(Electron 45\.1\.2\)/);
 });
 
-test('the current release downloads nothing and leaves the pin alone', async () => {
+test('the current release downloads no package and leaves the pin alone', async () => {
   const { run, read } = await update('126.12.8');
   await run;
   assert.deepEqual(await read(), pinned);
