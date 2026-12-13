@@ -73,6 +73,40 @@ any_file_exists() {
 	return 1
 }
 
+patch_results=()
+
+# Record whether a patch applied. A missing required patch fails the build in
+# report_patches; a missing optional one is reported and the build goes on.
+# Usage: record_patch NAME required|optional applied|missing
+record_patch() {
+	patch_results+=("$1 $2 $3")
+	if [[ $3 == applied ]]; then
+		echo "Patch $1: applied"
+	else
+		echo "Warning: patch $1 ($2) did not apply - Figma may have changed" >&2
+	fi
+}
+
+# Print every recorded patch, list missing ones in $PATCH_REPORT when set, and
+# fail when a required patch is missing.
+report_patches() {
+	local entry name level outcome missing_required=0
+	echo 'Patch summary:'
+	for entry in "${patch_results[@]}"; do
+		read -r name level outcome <<< "$entry"
+		printf '  %-34s %-9s %s\n' "$name" "$level" "$outcome"
+		[[ $outcome == applied ]] && continue
+		if [[ -n ${PATCH_REPORT:-} ]]; then
+			printf '%s %s\n' "$name" "$level" >> "$PATCH_REPORT" || exit 1
+		fi
+		[[ $level == required ]] && missing_required=1
+	done
+	if (( missing_required )); then
+		echo 'Required patches did not apply; this Figma release needs the patches updated.' >&2
+		exit 1
+	fi
+}
+
 section_header() {
 	echo -e "\033[1;36m--- $1 ---\033[0m"
 }
@@ -757,7 +791,7 @@ EOFENTRY
 		# Adds a toggle to tray menu that persists across restarts using Figma's
 		# built-in settings system (H() to read, Me() to write).
 		echo 'Patching openFile IPC for duplicate tabs with persistent tray toggle...'
-		node -e "
+		if node -e "
 const fs = require('fs');
 let code = fs.readFileSync('$main_js', 'utf8');
 let patched = 0;
@@ -869,7 +903,12 @@ if (prefsMatch && getterFn && setterFn) {
 
 fs.writeFileSync('$main_js', code);
 console.log('Duplicate tabs patch applied (' + patched + '/5 patches)');
-"
+process.exit(patched === 5 ? 0 : 3);
+"; then
+			record_patch duplicate-tabs optional applied
+		else
+			record_patch duplicate-tabs optional missing
+		fi
 
 		# ---- Enable Windows-style app menu popup on Linux ----
 		# The dropdown menu button in the tab bar calls getWindowsAppMenu().popup(),
@@ -877,9 +916,9 @@ console.log('Duplicate tabs patch applied (' + patched + '/5 patches)');
 		# Remove the platform gate so the menu is also built on Linux.
 		sed -i 's|process.platform==="win32"&&(this.windowsAppMenu=|process.platform!=="darwin"\&\&(this.windowsAppMenu=|' "$main_js"
 		if grep -q 'process.platform!=="darwin"&&(this.windowsAppMenu=' "$main_js"; then
-			echo "Patched $main_js: app menu popup enabled on Linux"
+			record_patch app-menu-popup optional applied
 		else
-			echo "Warning: app menu popup patch did not match in $main_js"
+			record_patch app-menu-popup optional missing
 		fi
 	fi
 
@@ -889,26 +928,23 @@ console.log('Duplicate tabs patch applied (' + patched + '/5 patches)');
 		sed -i 's/frame:!1/frame:true/g' "$shell_js"
 		sed -i 's/frame:!0/frame:true/g' "$shell_js"
 
-		# Show the app menu dropdown button AND recents button on Linux.
-		# These are gated by a variable like tO="win32"===e.platform.
-		# We change it to tO="darwin"!==e.platform so it's true on Linux.
-		# The variable name changes between Figma versions, so we match dynamically.
-		local win32_shell_var
-		win32_shell_var=$(grep -oP '\b\w{2}="win32"===\w\.platform\b' "$shell_js" | head -1)
-		if [[ -n $win32_shell_var ]]; then
-			local var_name=${win32_shell_var%%=*}
-			local new_val="${var_name}=\"darwin\"!==e.platform"
-			sed -i "s|${win32_shell_var}|${new_val}|" "$shell_js"
-			if grep -q "$new_val" "$shell_js"; then
-				echo "Patched $shell_js: platform check '$var_name' enabled for Linux (menu + recents)"
-			else
-				echo "Warning: platform check patch failed in $shell_js"
-			fi
+		# Show the app menu dropdown and recents buttons on Linux. They are gated
+		# by a minified flag like rA="win32"===e.platform; make it true off macOS.
+		if node - "$shell_js" << 'EOFSHELLPLATFORM'
+const fs = require('fs');
+const file = process.argv[2];
+const code = fs.readFileSync(file, 'utf8');
+const gate = /\b([\w$]+)="win32"===([\w$]+)\.platform\b/;
+if (!gate.test(code)) process.exit(3);
+fs.writeFileSync(file, code.replace(gate, '$1="darwin"!==$2.platform'));
+EOFSHELLPLATFORM
+		then
+			record_patch shell-platform-check optional applied
 		else
-			echo "Warning: could not find win32 platform check in $shell_js"
+			record_patch shell-platform-check optional missing
 		fi
-
-		echo "Patched $shell_js"
+	else
+		record_patch shell-platform-check optional missing
 	fi
 
 	# Inject CSS to hide Windows caption buttons (minimize/maximize/close)
@@ -921,7 +957,11 @@ console.log('Duplicate tabs patch applied (' + patched + '/5 patches)');
 #__CLOSE_CAPTION_BUTTON__ { display: none !important; }\
 </style>\
 </head>|' "$shell_html"
-		echo "Patched $shell_html: hidden Windows caption buttons via CSS"
+	fi
+	if grep -q '#__CLOSE_CAPTION_BUTTON__ { display: none' "$shell_html" 2>/dev/null; then
+		record_patch caption-buttons optional applied
+	else
+		record_patch caption-buttons optional missing
 	fi
 
 	# ---- Update package.json ----
@@ -963,7 +1003,6 @@ console.log('Updated package.json: main entry set to frame-fix-entry.js');
 		sed -i 's|require("./desktop_rust.node")|require("./figma-native-stub.js").desktop_rust|g' "$main_js"
 		# Replace require("../rust/desktop_rust.node") with require("./figma-native-stub.js").desktop_rust
 		sed -i 's|require("../rust/desktop_rust.node")|require("./figma-native-stub.js").desktop_rust|g' "$main_js"
-		echo 'Native module loading patched in main.js'
 	fi
 
 	# Also patch bindings_worker.js - runs as a utility process for font enumeration
@@ -972,16 +1011,24 @@ console.log('Updated package.json: main entry set to frame-fix-entry.js');
 		echo 'Patching native module loading in bindings_worker.js...'
 		sed -i 's|require("./desktop_rust.node")|require("./figma-native-stub.js").desktop_rust|g' "$worker_js"
 		sed -i 's|require("../rust/desktop_rust.node")|require("./figma-native-stub.js").desktop_rust|g' "$worker_js"
-		echo 'Native module loading patched in bindings_worker.js'
-	else
-		echo 'Warning: bindings_worker.js not found - font utility process may crash'
 	fi
+	local js
+	for js in "$main_js" "$worker_js"; do
+		if [[ -f $js ]] && grep -q 'require("./figma-native-stub.js")' "$js" \
+			&& ! grep -qE 'require\("[^"]*\.node"\)' "$js"; then
+			record_patch "native-modules:${js##*/}" required applied
+		else
+			record_patch "native-modules:${js##*/}" required missing
+		fi
+	done
 
 	# Figma 126.10+ swaps all native bindings for empty stubs on Linux in main.js
 	echo 'Removing Linux native bindings gate...'
 	sed -i 's|=process.platform==="linux"\|\|process.env.NODE_ENV==="test";|=process.env.NODE_ENV==="test";|' "$main_js"
-	if grep -q '=process.platform==="linux"||process.env.NODE_ENV==="test";' "$main_js"; then
-		echo 'Warning: Linux native bindings gate still present'
+	if grep -qE 'process\.platform==="linux"\|\|process\.env\.NODE_ENV==="test"' "$main_js"; then
+		record_patch linux-bindings-gate required missing
+	else
+		record_patch linux-bindings-gate required applied
 	fi
 
 	# Figma 126.10+ also returns empty fonts on Linux in bindings_worker.js
@@ -989,11 +1036,14 @@ console.log('Updated package.json: main entry set to frame-fix-entry.js');
 	for js in "$main_js" "$worker_js"; do
 		[[ -f $js ]] && sed -i 's|if(process.platform==="linux")return{getFonts:()=>"{}",|if(!1)return{getFonts:()=>"{}",|g' "$js"
 	done
-	if grep -q 'if(process.platform==="linux")return{getFonts' "$main_js" "$worker_js" 2>/dev/null; then
-		echo 'Warning: Linux empty-fonts early return still present'
+	if grep -qE 'process\.platform==="linux"\)return\{getFonts' "$main_js" "$worker_js"; then
+		record_patch linux-empty-fonts required missing
+	else
+		record_patch linux-empty-fonts required applied
 	fi
 
 	cd "$project_root" || exit 1
+	report_patches
 	echo 'Patching complete'
 	section_footer 'Patching app.asar'
 }
