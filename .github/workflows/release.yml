@@ -108,7 +108,17 @@ jobs:
         run: echo "nupkg=$(scripts/fetch-figma-source.sh "$RUNNER_TEMP")" >> "$GITHUB_OUTPUT"
 
       - name: Build ${{ matrix.format }}
+        env:
+          PATCH_REPORT: ${{ runner.temp }}/patch-report.txt
         run: ./build.sh --build '${{ matrix.format }}' --nupkg '${{ steps.fetch.outputs.nupkg }}'
+
+      - name: Keep the patch report
+        if: always() && matrix.format == 'appimage'
+        uses: actions/upload-artifact@v4
+        with:
+          name: patch-report
+          path: ${{ runner.temp }}/patch-report.txt
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:
@@ -160,4 +170,69 @@ jobs:
           else
             gh release create "$VERSION" dist/* --target "$SHA" --title "Figma $VERSION" --generate-notes \
               --notes "Figma Desktop $VERSION for Linux, running on Electron $ELECTRON. Install the AppImage, the .deb or the .rpm, or use the Nix flake."
+          fi
+
+  alert:
+    needs: [bump, packages, nix, release]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: patch-report
+          path: report
+
+      - name: Open, update or close the release alert
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.bump.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RELEASED: ${{ needs.release.result == 'success' }}
+          RESULTS: >-
+            bump=${{ needs.bump.result }}
+            packages=${{ needs.packages.result }}
+            nix=${{ needs.nix.result }}
+            release=${{ needs.release.result }}
+        run: |
+          failed=()
+          for result in $RESULTS; do
+            if [[ $result == *=failure || $result == *=cancelled ]]; then
+              failed+=("${result%%=*}")
+            fi
+          done
+          missing=()
+          if [[ -s report/patch-report.txt ]]; then
+            while read -r name level; do
+              missing+=("- $name ($level)")
+            done < report/patch-report.txt
+          fi
+          open_alert=$(gh issue list --label release-alert --state open --limit 1 --json number -q '.[0].number')
+
+          if (( ${#failed[@]} == 0 && ${#missing[@]} == 0 )); then
+            if [[ -n $open_alert && $RELEASED == true ]]; then
+              gh issue close "$open_alert" --comment "Figma $VERSION was released cleanly: $RUN_URL"
+            fi
+            exit 0
+          fi
+
+          if (( ${#failed[@]} )); then
+            body="Figma ${VERSION:-(unknown version)} could not be released."
+          else
+            body="Figma $VERSION was released, but some patches did not apply."
+          fi
+          body+=$'\n\n'"Run: $RUN_URL"
+          if (( ${#failed[@]} )); then
+            body+=$'\n\n'"Failed jobs: ${failed[*]}"
+          fi
+          if (( ${#missing[@]} )); then
+            body+=$'\n\n'"Patches that did not apply:"$'\n'"$(printf '%s\n' "${missing[@]}")"
+          fi
+          if [[ -n $open_alert ]]; then
+            gh issue comment "$open_alert" --body "$body"
+          else
+            gh issue create --label release-alert --title "Release alert: Figma ${VERSION:-update}" --body "$body"
           fi
