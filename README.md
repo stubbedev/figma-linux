@@ -51,7 +51,7 @@ The build script performs a multi-stage pipeline:
    - Stubs Windows/macOS native modules (`bindings.node`, `desktop_rust.node`) with JS equivalents
    - Spoofs the renderer User-Agent as Windows so Figma enables the desktop/local font flows
    - Starts a built-in Linux font helper and scans system/user font directories
-   - Fixes `handleCommandLineArgs` to find `figma://` URLs in Linux's argv layout
+   - Stops `handleCommandLineArgs` from importing the `app.asar` path Electron leaves in Linux's argv
    - Fixes Linux tray behavior, native frame sizing, menu visibility, and duplicate-tab handling
 3. **Package** — Bundles a matching Electron binary + patched `app.asar` into your chosen format
 4. **Integrate** — On first launch, the AppImage automatically registers a `.desktop` file and `figma://` URI handler
@@ -270,7 +270,7 @@ figma-desktop-linux/
 - **Window shell** — forces native frames, hides the Windows caption buttons, keeps the menu bar hidden by default, and fixes stale content bounds after Linux tiling/maximize events.
 - **Native modules** — redirects `bindings.node` and `desktop_rust.node` imports to `figma-native-stub.js`, including the `bindings_worker.js` utility process used for font enumeration.
 - **Local fonts** — starts a built-in localhost helper at `127.0.0.1:44950` with `/figma/version`, `/figma/font-files`, and `/figma/font-file`, backed by the pure JS scanner in `scripts/font-enum/`.
-- **Linux argument handling** — rewrites `handleCommandLineArgs` so `figma://` URLs and file paths are found even when Electron inserts Linux launcher flags before the app path.
+- **Linux argument handling** — Figma already skips Chromium switches in `handleCommandLineArgs` on Linux; the patch also skips the `app.asar` path Electron puts in argv, which Figma would otherwise import as a file. The build fails if the handler no longer matches.
 - **Tray integration** — fixes right-click context menus on Linux, adds the persistent **Allow Duplicate Tabs** toggle, and keeps tray notifications debuggable with `FIGMA_DEBUG=1`.
 - **Package entrypoint** — updates the packaged `package.json` to load `frame-fix-wrapper.js` before Figma's original entry point.
 

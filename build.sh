@@ -785,6 +785,35 @@ console.log('Tray notification CSS fixes + DevTools debug patch applied');
 EOFTRAYWINDOW
 }
 
+# Figma skips Chromium switches in argv on Linux and opens every remaining
+# argument as a figma:// URL or a file to import. Electron puts the app.asar
+# path in argv, so without this Figma imports its own app.asar at startup.
+patch_command_line_args() {
+	echo 'Patching handleCommandLineArgs to ignore the app.asar path...'
+	node - "$1" << 'EOFCOMMANDLINE'
+const fs = require('fs');
+const file = process.argv[2];
+let code = fs.readFileSync(file, 'utf8');
+
+//   async handleCommandLineArgs(e){let n=e.slice(1),i=[],s=process.platform==="linux";for(let r=0;r<n.length;r++){let o=n[r];...i.push(o)}}
+const pattern = /(async handleCommandLineArgs\((\w+)\)\{let (\w+)=\2\.slice\(1\),(\w+)=\[\],\w+=process\.platform==="linux";for\(let (\w+)=0;\5<\3\.length;\5\+\+\)\{let (\w+)=\3\[\5\];.*?)\4\.push\(\6\)/;
+if (/async handleCommandLineArgs\(\w+\)\{let \w+=\w+\.slice\(1\)[^]*?\(\w+\.endsWith\("\.asar"\)\|\|/.test(code)) {
+  console.log('handleCommandLineArgs already ignores app.asar - skipping');
+  process.exit(0);
+}
+const m = code.match(pattern);
+if (!m) {
+  console.error('Error: handleCommandLineArgs pattern not found - Figma may have updated');
+  console.error('Figma would import app.asar as a file and figma:// links from the browser may not open');
+  process.exit(1);
+}
+const [whole, head, , , list, , arg] = m;
+code = code.replace(whole, head + '(' + arg + '.endsWith(".asar")||' + list + '.push(' + arg + '))');
+fs.writeFileSync(file, code);
+console.log('handleCommandLineArgs patched to ignore app.asar');
+EOFCOMMANDLINE
+}
+
 patch_app_asar() {
 	section_header 'Patching app.asar'
 
@@ -1059,34 +1088,8 @@ console.log('Updated package.json: main entry set to frame-fix-entry.js');
 		echo 'Warning: Linux empty-fonts early return still present'
 	fi
 
-	# ---- Patch handleCommandLineArgs for Linux argv ----
-	# On Linux, Electron is invoked with CLI flags (--no-sandbox, --disable-features=...)
-	# before the app.asar path, so process.argv looks like:
-	#   [electron, --no-sandbox, --disable-features=..., app.asar, figma://auth?...]
-	# But handleCommandLineArgs expects the URL at argv[1] (isPackaged) or argv[2] (dev).
-	# We patch it to scan all argv entries for a URL or file path instead.
-	# Uses regex to be resilient to minified variable name changes across Figma versions.
-	echo 'Patching handleCommandLineArgs for Linux argv layout...'
 	if [[ -f $main_js ]]; then
-		node -e "
-const fs = require('fs');
-let code = fs.readFileSync('$main_js', 'utf8');
-// Regex matches the function regardless of minified variable names:
-//   async handleCommandLineArgs(ARG){let V=MOD.app.isPackaged?1:2;if(ARG.length>V){let A=ARG[V];if(FN(A,{isExternalOpen:!0}))return!0;if(STAT.default.statSync(A,{throwIfNoEntry:!1}))return await OPEN(A)}return!1}
-const pattern = /async handleCommandLineArgs\((\w+)\)\{let (\w+)=(\w+)\.app\.isPackaged\?1:2;if\(\1\.length>\2\)\{let (\w+)=\1\[\2\];if\((\w+)\(\4,\{isExternalOpen:!0\}\)\)return!0;if\((\w+)\.default\.statSync\(\4,\{throwIfNoEntry:!1\}\)\)return await (\w+)\(\4\)\}return!1\}/;
-const m = code.match(pattern);
-if (m) {
-  const [fullMatch, arg, , , innerVar, urlFn, statMod, openFn] = m;
-  const replacement = 'async handleCommandLineArgs(' + arg + '){for(let _i=1;_i<' + arg + '.length;_i++){let ' + innerVar + '=' + arg + '[_i];if(' + innerVar + '.startsWith(\"-\")||' + innerVar + '.endsWith(\".asar\")||' + innerVar + '.endsWith(\".js\"))continue;if(' + urlFn + '(' + innerVar + ',{isExternalOpen:!0}))return!0;if(' + statMod + '.default.statSync(' + innerVar + ',{throwIfNoEntry:!1}))return await ' + openFn + '(' + innerVar + ')}return!1}';
-  code = code.replace(fullMatch, replacement);
-  fs.writeFileSync('$main_js', code);
-  console.log('handleCommandLineArgs patched for Linux argv (regex match)');
-} else {
-  console.error('Warning: handleCommandLineArgs pattern not found - Figma may have updated');
-  console.error('Auth redirect from browser may not work');
-  process.exit(1);
-}
-"
+		patch_command_line_args "$main_js" || exit 1
 	fi
 
 	# ---- Patch platform detection ----
