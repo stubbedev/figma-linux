@@ -42,7 +42,7 @@ class BrowserWindow extends BaseWindow {
   setSize() {}
 }
 
-class Tray extends EventEmitter {
+class NativeTray extends EventEmitter {
   constructor(image) { super(); this.image = image; this.contextMenu = null; this.popups = 0; this.destroyed = false; }
   setImage(image) { this.image = image; }
   setContextMenu(menu) { this.contextMenu = menu; }
@@ -50,6 +50,9 @@ class Tray extends EventEmitter {
   isDestroyed() { return this.destroyed; }
   destroy() { this.destroyed = true; }
 }
+
+function Tray(image) { return new NativeTray(image); }
+Tray.prototype = NativeTray.prototype;
 
 const nativeTheme = Object.assign(new EventEmitter(), { shouldUseDarkColors: true });
 

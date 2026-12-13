@@ -78,6 +78,49 @@ function themedTrayImage(image, nativeTheme) {
 	return image.replace(TRAY_THEMED_ICON, `$1${nativeTheme.shouldUseDarkColors ? 'Dark' : 'Light'}$2`);
 }
 
+function linuxTray(OriginalTray, nativeTheme) {
+	const { setImage, destroy, on } = OriginalTray.prototype;
+	function TrayForLinux(image, ...rest) {
+		const tray = new OriginalTray(themedTrayImage(image, nativeTheme), ...rest);
+		let figmaImage = image;
+		const showThemed = () => setImage.call(tray, themedTrayImage(figmaImage, nativeTheme));
+		const followTheme = () => {
+			if (!tray.isDestroyed()) showThemed();
+		};
+		nativeTheme.on('updated', followTheme);
+		return Object.assign(tray, {
+			setImage(newImage) {
+				figmaImage = newImage;
+				showThemed();
+			},
+			destroy() {
+				nativeTheme.removeListener('updated', followTheme);
+				destroy.call(tray);
+			},
+			on(event, listener) {
+				on.call(tray, event, listener);
+				if (event === 'right-click') attachContextMenu(tray, listener);
+				return tray;
+			},
+		});
+	}
+	TrayForLinux.prototype = OriginalTray.prototype;
+	return TrayForLinux;
+}
+
+function attachContextMenu(tray, rightClickListener) {
+	let menu = null;
+	tray.popUpContextMenu = built => { menu = built; };
+	try {
+		rightClickListener();
+	} finally {
+		delete tray.popUpContextMenu;
+	}
+	if (!menu) throw new Error('Tray right-click handler built no context menu to attach');
+	tray.setContextMenu(menu);
+	console.log('[Frame Fix] Tray context menu attached');
+}
+
 function applyWindowsUserAgent(webContents) {
 	if (process.platform !== 'linux' || !webContents) return;
 	try {
@@ -330,50 +373,7 @@ Module.prototype.require = function(id) {
 				};
 			}
 
-			// libappindicator (GNOME, KDE) never emits 'right-click', so Figma's
-			// popUpContextMenu() handler never runs. Capture the menu that handler
-			// builds and attach it with setContextMenu() instead.
-			PatchedTray = class TrayForLinux extends OriginalTray {
-				constructor(image, ...rest) {
-					super(themedTrayImage(image, nativeTheme), ...rest);
-					if (!IS_LINUX) return;
-					this.figmaImage = image;
-					this.followTheme = () => {
-						if (!this.isDestroyed()) super.setImage(themedTrayImage(this.figmaImage, nativeTheme));
-					};
-					nativeTheme.on('updated', this.followTheme);
-				}
-
-				setImage(image) {
-					this.figmaImage = image;
-					super.setImage(themedTrayImage(image, nativeTheme));
-				}
-
-				destroy() {
-					if (this.followTheme) nativeTheme.removeListener('updated', this.followTheme);
-					super.destroy();
-				}
-
-				on(event, listener) {
-					super.on(event, listener);
-					if (IS_LINUX && event === 'right-click') {
-						let menu = null;
-						this.popUpContextMenu = built => { menu = built; };
-						try {
-							listener();
-						} finally {
-							delete this.popUpContextMenu;
-						}
-						if (menu) {
-							this.setContextMenu(menu);
-							console.log('[Frame Fix] Tray context menu attached');
-						} else {
-							console.log('[Frame Fix] Warning: tray right-click handler built no menu');
-						}
-					}
-					return this;
-				}
-			};
+			PatchedTray = IS_LINUX ? linuxTray(OriginalTray, nativeTheme) : OriginalTray;
 
 			// Copy static methods and properties from original
 			for (const key of Object.getOwnPropertyNames(OriginalBrowserWindow)) {
