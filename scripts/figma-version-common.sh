@@ -60,3 +60,14 @@ figma_download_installer() {
 	fi
 	mv -- "$destination.part" "$destination"
 }
+
+# Figma.exe embeds its Electron version in the user agent ("Electron/44.11.5").
+figma_electron_version_from_exe() {
+	local found
+	if ! found=$(grep -aoE -m 1 'Electron/[0-9]+\.[0-9]+\.[0-9]+' -- "$1"); then
+		echo "No Electron version found in $1" >&2
+		return 1
+	fi
+	found=${found%%$'\n'*}
+	printf '%s\n' "${found#Electron/}"
+}

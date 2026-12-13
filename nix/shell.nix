@@ -13,6 +13,7 @@
         pkgs.shellcheck
         pkgs.actionlint
         pkgs.jq
+        pkgs.openssl
         pkgs.gnumake
         pkgs.git
         pkgs.gh

@@ -613,12 +613,8 @@ detect_electron_version() {
 	# Figma's Windows binary embeds its Electron version in the user-agent
 	# string, e.g. "Electron/39.8.6". The bundled app.asar (preload scripts,
 	# native bindings) only works on a matching Electron major.
-	local exe_path="$figma_extract_dir/lib/net45/Figma.exe"
 	local detected=''
-	if [[ -f $exe_path ]]; then
-		detected=$(grep -aoE 'Electron/[0-9]+\.[0-9]+\.[0-9]+' "$exe_path" \
-			| head -1 | sed 's|Electron/||')
-	fi
+	detected=$(figma_electron_version_from_exe "$figma_extract_dir/lib/net45/Figma.exe") || detected=''
 
 	if [[ -n ${FIGMA_ELECTRON_VERSION:-} ]]; then
 		electron_version="$FIGMA_ELECTRON_VERSION"
