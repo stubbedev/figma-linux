@@ -1,5 +1,27 @@
 #!/usr/bin/env bash
-# Common launcher functions for Figma Desktop (AppImage, deb, and rpm).
+# Common launcher functions for Figma Desktop (AppImage, deb, rpm and Nix).
+
+# The application id: the desktop entry and icon name, the Wayland app_id and
+# X11 WM_CLASS (package.json desktopName), and the id xdg-desktop-portal
+# resolves the app by.
+FIGMA_APP_ID='figma-desktop'
+
+# Print the desktop entry for a launcher command.
+# Usage: figma_desktop_entry EXEC [COMMENT]
+figma_desktop_entry() {
+	cat << EOF
+[Desktop Entry]
+Type=Application
+Name=Figma
+Comment=${2:-Figma Desktop for Linux}
+Exec=$1 %u
+Icon=$FIGMA_APP_ID
+Terminal=false
+Categories=Graphics;Development;
+MimeType=x-scheme-handler/figma;
+StartupWMClass=$FIGMA_APP_ID
+EOF
+}
 
 # Setup logging directory and file
 # Sets: log_dir, log_file
@@ -126,7 +148,7 @@ setup_electron_env() {
 # update-desktop-database alone is enough on some distros (Fedora), but
 # Ubuntu/snap-sandboxed browsers need an explicit xdg-mime default.
 register_url_scheme() {
-	local desktop_id="${1:-figma-desktop.desktop}"
+	local desktop_id="${1:-$FIGMA_APP_ID.desktop}"
 	command -v xdg-mime > /dev/null 2>&1 || return 0
 	xdg-mime default "$desktop_id" x-scheme-handler/figma > /dev/null 2>&1 || true
 }
@@ -146,7 +168,7 @@ integrate_appimage_desktop() {
 
 	# Copy icon if available
 	local icon_src="$appdir/io.github.nickvdp.figma-desktop-linux.png"
-	local icon_dest="$icon_dir/figma-desktop.png"
+	local icon_dest="$icon_dir/$FIGMA_APP_ID.png"
 	if [[ -f $icon_src ]]; then
 		if [[ ! -f $icon_dest ]] || ! cmp -s "$icon_src" "$icon_dest"; then
 			cp "$icon_src" "$icon_dest" 2>/dev/null
@@ -158,18 +180,7 @@ integrate_appimage_desktop() {
 	[[ -f $desktop_file ]] && current_exec=$(grep '^Exec=' "$desktop_file" 2>/dev/null | head -1)
 
 	if [[ $current_exec != 'Exec='*"\"${appimage_path}\""* ]]; then
-		cat > "$desktop_file" << DESKTOP
-[Desktop Entry]
-Name=Figma
-Exec="${appimage_path}" %u
-Icon=figma-desktop
-Type=Application
-Terminal=false
-Categories=Graphics;
-Comment=Figma Desktop for Linux (AppImage)
-MimeType=x-scheme-handler/figma;
-StartupWMClass=Figma
-DESKTOP
+		figma_desktop_entry "\"$appimage_path\"" 'Figma Desktop for Linux (AppImage)' > "$desktop_file"
 		needs_update=true
 		log_message "Desktop file created/updated: $desktop_file"
 	fi

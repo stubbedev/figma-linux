@@ -8,6 +8,8 @@
 
 # shellcheck source=scripts/figma-version-common.sh
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/scripts/figma-version-common.sh"
+# shellcheck source=scripts/launcher-common.sh
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/scripts/launcher-common.sh"
 
 # Global variables (set by functions, used throughout)
 architecture=''
@@ -971,6 +973,7 @@ const fs = require('fs');
 const pkg = require('./app.asar.contents/package.json');
 pkg.originalMain = pkg.main;
 pkg.main = 'frame-fix-entry.js';
+pkg.desktopName = '$FIGMA_APP_ID.desktop';
 fs.writeFileSync('./app.asar.contents/package.json', JSON.stringify(pkg, null, 2));
 console.log('Updated package.json: main entry set to frame-fix-entry.js');
 "

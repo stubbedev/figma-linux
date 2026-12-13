@@ -8,8 +8,6 @@
   imagemagick,
   icoutils,
   sevenZip,
-  copyDesktopItems,
-  makeDesktopItem,
   xdpyinfo,
   coreutils,
   source,
@@ -42,7 +40,6 @@ in
       imagemagick
       icoutils
       sevenZip
-      copyDesktopItems
     ];
 
     buildPhase = ''
@@ -104,21 +101,13 @@ in
         install -Dm644 "$icon" "$out/share/icons/hicolor/''${size}x''${size}/apps/figma-desktop.png"
       done
 
+      mkdir -p "$out/share/applications"
+      bash -c 'source "$1/launcher-common.sh" && figma_desktop_entry "$2"' \
+        figma-desktop-entry "$app" "$out/bin/figma-desktop" \
+        > "$out/share/applications/figma-desktop.desktop"
+
       runHook postInstall
     '';
-
-    desktopItems = [
-      (makeDesktopItem {
-        name = "figma-desktop";
-        desktopName = "Figma";
-        comment = "Figma Desktop for Linux";
-        exec = "figma-desktop %u";
-        icon = "figma-desktop";
-        categories = ["Graphics" "Development"];
-        mimeTypes = ["x-scheme-handler/figma"];
-        startupWMClass = "Figma";
-      })
-    ];
 
     meta = {
       description = "Official Figma Desktop client repackaged and patched for Linux";

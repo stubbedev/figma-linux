@@ -52,18 +52,9 @@ mkdir -p "$staging_dir" || exit 1
 
 # --- Create Desktop Entry ---
 echo 'Creating desktop entry...'
-cat > "$staging_dir/figma-desktop.desktop" << EOF
-[Desktop Entry]
-Name=Figma
-Exec=/usr/bin/figma-desktop %u
-Icon=figma-desktop
-Type=Application
-Terminal=false
-Categories=Graphics;Development;
-MimeType=x-scheme-handler/figma;
-StartupWMClass=Figma
-Comment=Figma Desktop for Linux
-EOF
+# shellcheck source=scripts/launcher-common.sh
+source "$script_dir/launcher-common.sh"
+figma_desktop_entry /usr/bin/figma-desktop > "$staging_dir/figma-desktop.desktop" || exit 1
 
 # --- Create Launcher Script ---
 echo 'Creating launcher script...'
