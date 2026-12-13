@@ -64,6 +64,15 @@ check_command() {
 	fi
 }
 
+# Succeeds when any argument names an existing path; pass an unquoted glob.
+any_file_exists() {
+	local path
+	for path in "$@"; do
+		[[ -e $path ]] && return 0
+	done
+	return 1
+}
+
 section_header() {
 	echo -e "\033[1;36m--- $1 ---\033[0m"
 }
@@ -1314,7 +1323,7 @@ process_icons() {
 		echo 'Failed to convert figma.ico to PNG' >&2
 		exit 1
 	fi
-	if ! compgen -G 'figma_icon*.png' > /dev/null; then
+	if ! any_file_exists figma_icon*.png; then
 		echo "No icon images were extracted from $exe_path" >&2
 		exit 1
 	fi
@@ -1322,7 +1331,7 @@ process_icons() {
 	# Tray icons live in Electron's resources directory, made opaque so they
 	# stay visible on Linux panels.
 	local tray_src="$app_staging_dir/app.asar.contents/assets/tray"
-	if ! compgen -G "$tray_src/icon*.png" > /dev/null; then
+	if ! any_file_exists "$tray_src"/icon*.png; then
 		echo "No tray icons found in $tray_src" >&2
 		exit 1
 	fi
