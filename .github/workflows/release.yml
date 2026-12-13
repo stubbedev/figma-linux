@@ -30,7 +30,7 @@ jobs:
       publish: ${{ steps.release.outputs.publish }}
       exists: ${{ steps.release.outputs.exists }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: master
 
@@ -92,11 +92,11 @@ jobs:
       matrix:
         format: [appimage, deb, rpm]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.bump.outputs.sha }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
 
@@ -114,13 +114,13 @@ jobs:
 
       - name: Keep the patch report
         if: always() && matrix.format == 'appimage'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: patch-report
           path: ${{ runner.temp }}/patch-report.txt
           if-no-files-found: ignore
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: figma-desktop-${{ matrix.format }}
           path: |
@@ -134,11 +134,11 @@ jobs:
     if: needs.bump.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.bump.outputs.sha }}
 
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@v32
 
       - name: Check the flake
         run: nix flake check
@@ -150,7 +150,7 @@ jobs:
     needs: [bump, packages, nix]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: figma-desktop-*
           path: dist
@@ -179,7 +179,7 @@ jobs:
     permissions:
       issues: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: patch-report
