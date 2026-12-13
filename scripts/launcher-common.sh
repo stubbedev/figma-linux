@@ -130,3 +130,54 @@ register_url_scheme() {
 	command -v xdg-mime > /dev/null 2>&1 || return 0
 	xdg-mime default "$desktop_id" x-scheme-handler/figma > /dev/null 2>&1 || true
 }
+
+# Register the AppImage's .desktop file so the system handles figma:// URLs.
+# The file is written on first launch and rewritten only when its Exec line
+# no longer launches this AppImage, so user-added flags and env vars survive.
+# Usage: integrate_appimage_desktop APPDIR APPIMAGE_PATH
+integrate_appimage_desktop() {
+	local appdir=$1 appimage_path=$2
+	local desktop_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+	local icon_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+	local desktop_file="$desktop_dir/figma-desktop-appimage.desktop"
+	local needs_update=false
+
+	mkdir -p "$desktop_dir" "$icon_dir" 2>/dev/null
+
+	# Copy icon if available
+	local icon_src="$appdir/io.github.nickvdp.figma-desktop-linux.png"
+	local icon_dest="$icon_dir/figma-desktop.png"
+	if [[ -f $icon_src ]]; then
+		if [[ ! -f $icon_dest ]] || ! cmp -s "$icon_src" "$icon_dest"; then
+			cp "$icon_src" "$icon_dest" 2>/dev/null
+			needs_update=true
+		fi
+	fi
+
+	local current_exec=''
+	[[ -f $desktop_file ]] && current_exec=$(grep '^Exec=' "$desktop_file" 2>/dev/null | head -1)
+
+	if [[ $current_exec != 'Exec='*"\"${appimage_path}\""* ]]; then
+		cat > "$desktop_file" << DESKTOP
+[Desktop Entry]
+Name=Figma
+Exec="${appimage_path}" %u
+Icon=figma-desktop
+Type=Application
+Terminal=false
+Categories=Graphics;
+Comment=Figma Desktop for Linux (AppImage)
+MimeType=x-scheme-handler/figma;
+StartupWMClass=Figma
+DESKTOP
+		needs_update=true
+		log_message "Desktop file created/updated: $desktop_file"
+	fi
+
+	# Update MIME database if changed
+	if [[ $needs_update == true ]]; then
+		update-desktop-database "$desktop_dir" 2>/dev/null || true
+		xdg-mime default figma-desktop-appimage.desktop x-scheme-handler/figma 2>/dev/null || true
+		log_message 'Desktop integration updated (figma:// URL scheme registered)'
+	fi
+}
