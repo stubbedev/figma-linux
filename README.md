@@ -70,23 +70,31 @@ nix run github:stubbedev/figma-linux
 nix profile install github:stubbedev/figma-linux
 ```
 
-NixOS / Home Manager:
+NixOS or Home Manager: import the module and enable it. It installs Figma with its desktop entry and icons and makes it the `figma://` handler. The module's package allows Figma's unfree license itself, so your nixpkgs needs no unfree configuration.
 
 ```nix
 {
-  inputs.figma-linux.url = "github:stubbedev/figma-linux";
+  inputs.figma-linux = {
+    url = "github:stubbedev/figma-linux";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
-  # nixpkgs.overlays = [ inputs.figma-linux.overlays.default ];
-  # environment.systemPackages = [ pkgs.figma-desktop ];   # or home.packages
-  # nixpkgs.config.allowUnfreePredicate = pkg: lib.getName pkg == "figma-desktop";
+  # NixOS
+  imports = [ inputs.figma-linux.nixosModules.default ];
+  # Home Manager
+  imports = [ inputs.figma-linux.homeModules.default ];
+
+  programs.figma-desktop.enable = true;
 }
 ```
 
+Without the modules, `overlays.default` adds `pkgs.figma-desktop`; that path leaves `allowUnfree` to your configuration.
+
 `nix develop` provides every tool the build scripts and tests need. The pinned release lives in `nix/source.json`.
 
-### Option 2: Download an Archived Upstream AppImage
+### Option 2: Download a Release
 
-AppImage, deb, and rpm packages built before the upstream archival remain available on the [upstream Releases](https://github.com/IliyaBrook/figma-linux/releases) page. They bundle older Figma versions; build from source (or use the Nix flake) for the current release.
+Every new Figma release is ported and published automatically as an AppImage, deb and rpm on the [Releases](https://github.com/stubbedev/figma-linux/releases) page.
 
 ```bash
 chmod +x figma-desktop-*.AppImage
@@ -280,17 +288,18 @@ Figma Desktop includes built-in DevTools accessible via keyboard shortcuts (menu
 ```
 figma-desktop-linux/
   build.sh                          # Main orchestrator
-  flake.nix                         # Nix flake: package, overlay, dev shell
+  flake.nix                         # Nix flake: package, overlay, modules, dev shell
   nix/
     source.json                     # Pinned Figma release (version, URL, hash, Electron)
     figma-desktop.nix               # Nix package built from build.sh's stage functions
+    modules.nix                     # NixOS and Home Manager modules (programs.figma-desktop)
   Makefile                          # Build/run shortcuts
   figma-version-tool.sh             # Compare RELEASES vs FigmaSetup.exe versions
   scripts/
     frame-fix-wrapper.js            # BrowserWindow monkey-patch for native frames
     figma-native-stub.js            # JS stubs for Windows/macOS native modules
     font-enum/                      # Pure JS local/system font scanner + parser
-    launcher-common.sh              # Shared X11/Wayland detection logic
+    launcher-common.sh              # Shared X11/Wayland detection, app id and desktop entry
     build-appimage.sh               # AppImage packaging
     build-deb-package.sh            # Debian packaging
     build-rpm-package.sh            # RPM packaging
