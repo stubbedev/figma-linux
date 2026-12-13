@@ -58,7 +58,33 @@ The build script performs a multi-stage pipeline:
 
 ## Installation
 
-### Option 1: Download an Archived Upstream AppImage
+### Option 1: Nix
+
+The flake builds the pinned Figma release from its versioned package (verified by hash) against the matching nixpkgs Electron. Figma is unfree; the flake allows it for its own package, while the overlay leaves `allowUnfree` to your configuration.
+
+```bash
+# Run without installing
+nix run github:stubbedev/figma-linux
+
+# Install into your profile
+nix profile install github:stubbedev/figma-linux
+```
+
+NixOS / Home Manager:
+
+```nix
+{
+  inputs.figma-linux.url = "github:stubbedev/figma-linux";
+
+  # nixpkgs.overlays = [ inputs.figma-linux.overlays.default ];
+  # environment.systemPackages = [ pkgs.figma-desktop ];   # or home.packages
+  # nixpkgs.config.allowUnfreePredicate = pkg: lib.getName pkg == "figma-desktop";
+}
+```
+
+`nix develop` provides every tool the build scripts and tests need. The pinned release lives in `nix/source.json`.
+
+### Option 2: Download an Archived Upstream AppImage
 
 AppImage, deb, and rpm packages built before the upstream archival remain available on the [upstream Releases](https://github.com/IliyaBrook/figma-linux/releases) page. They bundle older Figma versions; build from source (or use the Nix flake) for the current release.
 
@@ -81,7 +107,7 @@ The app includes a built-in font helper, so AppImage, deb, and rpm builds expose
 
 This covers the normal font picker and the **Installed by you** flow. If you already run an external helper on that port, this app leaves it alone. You can point the desktop stub at another endpoint with `FIGMA_FONT_AGENT_URL`, disable external agent lookup with `FIGMA_FONT_AGENT_DISABLED=1`, or disable the built-in localhost helper with `FIGMA_BUILTIN_FONT_AGENT_DISABLED=1`.
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 #### Prerequisites
 
@@ -254,6 +280,10 @@ Figma Desktop includes built-in DevTools accessible via keyboard shortcuts (menu
 ```
 figma-desktop-linux/
   build.sh                          # Main orchestrator
+  flake.nix                         # Nix flake: package, overlay, dev shell
+  nix/
+    source.json                     # Pinned Figma release (version, URL, hash, Electron)
+    figma-desktop.nix               # Nix package built from build.sh's stage functions
   Makefile                          # Build/run shortcuts
   figma-version-tool.sh             # Compare RELEASES vs FigmaSetup.exe versions
   scripts/
