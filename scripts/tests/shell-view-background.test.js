@@ -18,6 +18,12 @@ test('shell view uses the window theme background instead of transparency', asyn
   assert.ok(code.includes('class Tab{load(){this.webContentsView.setBackgroundColor("#00000000")'));
 });
 
+test('shell view background patch handles minified names containing $', async () => {
+  const minified = shell.replaceAll('FN()', 'p$()').replace('function FN(', 'function p$(').replaceAll('k.create(', 'O$.create(');
+  const { code } = await patch(minified);
+  assert.ok(code.includes('this.webContentsView.setBackgroundColor(p$()),this.log=O$.create(`shell-app-'));
+});
+
 test('shell view background patch is idempotent', async () => {
   const once = await patch(shell);
   const twice = await patch(once.code);

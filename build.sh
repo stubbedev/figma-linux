@@ -788,9 +788,9 @@ const file = process.argv[2];
 let code = fs.readFileSync(file, 'utf8');
 
 //   function jSe(t){let e={...CS,backgroundColor:FN(),title:V.name,show:!1,
-const windowColor = code.match(/backgroundColor:(\w+)\(\),title:\w+\.name,show:!1/);
+const windowColor = code.match(/backgroundColor:([\w$]+)\(\),title:[\w$]+\.name,show:!1/);
 //   this.window=e,this.webContentsView.setBackgroundColor("#00000000"),this.log=k.create(`shell-app-
-const transparent = /this\.webContentsView\.setBackgroundColor\("#00000000"\)(?=,this\.log=\w+\.create\(`shell-app-)/;
+const transparent = /this\.webContentsView\.setBackgroundColor\("#00000000"\)(?=,this\.log=[\w$]+\.create\(`shell-app-)/;
 if (!windowColor) {
   console.error('Warning: Shell window background colour pattern not found - Figma may have updated');
 } else if (code.includes('this.webContentsView.setBackgroundColor(' + windowColor[1] + '()),this.log=')) {
@@ -816,7 +816,7 @@ const file = process.argv[2];
 let code = fs.readFileSync(file, 'utf8');
 
 //   VAR.setAlwaysOnTop(!0,"pop-up-menu"),VAR.webContents.on("will-navigate"
-const m = code.match(/(\w+)\.setAlwaysOnTop\(!0,"pop-up-menu"\),\1\.webContents\.on\("will-navigate"/);
+const m = code.match(/([\w$]+)\.setAlwaysOnTop\(!0,"pop-up-menu"\),\1\.webContents\.on\("will-navigate"/);
 if (!m) {
   console.error('Warning: Tray window pattern not found - Figma may have updated');
   process.exit(0);
@@ -901,8 +901,8 @@ const file = process.argv[2];
 let code = fs.readFileSync(file, 'utf8');
 
 //   async handleCommandLineArgs(e){let n=e.slice(1),i=[],s=process.platform==="linux";for(let r=0;r<n.length;r++){let o=n[r];...i.push(o)}}
-const pattern = /(async handleCommandLineArgs\((\w+)\)\{let (\w+)=\2\.slice\(1\),(\w+)=\[\],\w+=process\.platform==="linux";for\(let (\w+)=0;\5<\3\.length;\5\+\+\)\{let (\w+)=\3\[\5\];.*?)\4\.push\(\6\)/;
-if (/async handleCommandLineArgs\(\w+\)\{let \w+=\w+\.slice\(1\)[^]*?\(\w+\.endsWith\("\.asar"\)\|\|/.test(code)) {
+const pattern = /(async handleCommandLineArgs\(([\w$]+)\)\{let ([\w$]+)=\2\.slice\(1\),([\w$]+)=\[\],[\w$]+=process\.platform==="linux";for\(let ([\w$]+)=0;\5<\3\.length;\5\+\+\)\{let ([\w$]+)=\3\[\5\];.*?)\4\.push\(\6\)/;
+if (/async handleCommandLineArgs\([\w$]+\)\{let [\w$]+=[\w$]+\.slice\(1\)[^]*?\([\w$]+\.endsWith\("\.asar"\)\|\|/.test(code)) {
   console.log('handleCommandLineArgs already ignores app.asar - skipping');
   process.exit(0);
 }
