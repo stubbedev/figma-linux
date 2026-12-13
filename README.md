@@ -3,16 +3,10 @@
   Figma Desktop for Linux
 </h1>
 
-> [!IMPORTANT]
-> **Archived — no longer maintained as of November 7, 2026.**
+> [!NOTE]
+> **This is a maintained fork of [IliyaBrook/figma-linux](https://github.com/IliyaBrook/figma-linux).**
 >
-> Unfortunately, I no longer have the time to maintain this project. I now work on macOS and Windows, and I no longer have a personal interest in continuing its development.
->
-> There will be no further releases, bug fixes, security updates, or support from me. Existing issues and pull requests will remain available for reference, but I will no longer review or merge contributions here.
->
-> The source, documentation, and existing releases are preserved for reference. The instructions below describe the project before archival; compatibility with future Figma versions is not guaranteed. If you would like to continue development, you are welcome to fork the repository and maintain your own version.
->
-> Thank you to everyone who used the project, reported issues, and contributed fixes.
+> All credit for the original project — the extraction pipeline, the Linux patches, the native module stubs, the built-in font helper and the packaging — goes to [Iliya Brook](https://github.com/IliyaBrook), who archived the upstream repository on November 7, 2026. This fork keeps it working with current Figma Desktop releases, carries fixes contributed upstream after the archival, and adds a Nix flake.
 
 <p align="center">
   Run the <b>real</b> Figma Desktop app on Linux — not a browser wrapper, not a web app,<br/>
@@ -20,8 +14,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/IliyaBrook/figma-linux/releases/latest"><img src="https://img.shields.io/github/v/release/IliyaBrook/figma-linux?style=for-the-badge&label=Release&color=blue" alt="Release" /></a>
-  &nbsp;
   <img src="https://img.shields.io/badge/Platform-Linux%20x86__64-orange?style=for-the-badge&logo=linux&logoColor=white" alt="Platform" />
   &nbsp;
   <img src="https://img.shields.io/badge/Display-X11%20%7C%20Wayland-green?style=for-the-badge" alt="Display Server" />
@@ -66,9 +58,9 @@ The build script performs a multi-stage pipeline:
 
 ## Installation
 
-### Option 1: Download an Existing AppImage
+### Option 1: Download an Archived Upstream AppImage
 
-Existing AppImage, deb, and rpm packages remain available on the [Releases](https://github.com/IliyaBrook/figma-linux/releases) page. These are archived builds and will not receive updates.
+AppImage, deb, and rpm packages built before the upstream archival remain available on the [upstream Releases](https://github.com/IliyaBrook/figma-linux/releases) page. They bundle older Figma versions; build from source (or use the Nix flake) for the current release.
 
 ```bash
 chmod +x figma-desktop-*.AppImage
@@ -105,7 +97,7 @@ AppImage packaging uses SHA-256-verified appimagetool `1.9.1` and Type-2 runtime
 #### Build & Run
 
 ```bash
-git clone https://github.com/IliyaBrook/figma-linux.git
+git clone https://github.com/stubbedev/figma-linux.git
 cd figma-linux
 
 # Build an AppImage (default)
