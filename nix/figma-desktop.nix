@@ -10,7 +10,6 @@
   sevenZip,
   copyDesktopItems,
   makeDesktopItem,
-  runtimeShell,
   xdpyinfo,
   coreutils,
   source,
@@ -96,7 +95,6 @@ in
       cp ${buildScripts}/scripts/launcher-common.sh "$app/"
 
       substitute ${./launcher.sh} "$out/bin/figma-desktop" \
-        --subst-var-by shell ${runtimeShell} \
         --subst-var-by path ${lib.makeBinPath [xdpyinfo coreutils]} \
         --subst-var-by lib "$app"
       chmod +x "$out/bin/figma-desktop"

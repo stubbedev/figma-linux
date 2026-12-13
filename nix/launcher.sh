@@ -1,6 +1,7 @@
-#!@shell@
+#!/usr/bin/env bash
 export PATH="@path@${PATH:+:$PATH}"
 
+# shellcheck source=scripts/launcher-common.sh
 source "@lib@/launcher-common.sh"
 
 setup_logging || exit 1
