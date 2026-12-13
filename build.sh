@@ -766,6 +766,35 @@ if (code !== original) {
 EOFTRAYICON
 }
 
+# The tab strip (shell WebContentsView) is created fully transparent so the
+# window background shows through. Linux compositors do not composite it
+# onto the window background; it renders black or white and flickers while
+# resizing. Give the view the window's own theme background instead.
+patch_shell_view_background() {
+	echo 'Patching shell view background for Linux...'
+	node - "$1" << 'EOFSHELLBACKGROUND'
+const fs = require('fs');
+const file = process.argv[2];
+let code = fs.readFileSync(file, 'utf8');
+
+//   function jSe(t){let e={...CS,backgroundColor:FN(),title:V.name,show:!1,
+const windowColor = code.match(/backgroundColor:(\w+)\(\),title:\w+\.name,show:!1/);
+//   this.window=e,this.webContentsView.setBackgroundColor("#00000000"),this.log=k.create(`shell-app-
+const transparent = /this\.webContentsView\.setBackgroundColor\("#00000000"\)(?=,this\.log=\w+\.create\(`shell-app-)/;
+if (!windowColor) {
+  console.error('Warning: Shell window background colour pattern not found - Figma may have updated');
+} else if (code.includes('this.webContentsView.setBackgroundColor(' + windowColor[1] + '()),this.log=')) {
+  console.log('Shell view background already patched - skipping');
+} else if (!transparent.test(code)) {
+  console.error('Warning: Transparent shell view pattern not found - Figma may have updated');
+} else {
+  code = code.replace(transparent, 'this.webContentsView.setBackgroundColor(' + windowColor[1] + '())');
+  fs.writeFileSync(file, code);
+  console.log('Shell view background patched to the window theme colour');
+}
+EOFSHELLBACKGROUND
+}
+
 # Fix the tray notification dropdown on Linux (border radius, scrolling) and
 # open its DevTools when FIGMA_DEBUG=1. Injected into main.js because the
 # BrowserWindow monkey-patch does not reach the tray window.
@@ -1178,6 +1207,10 @@ console.log('Updated package.json: main entry set to frame-fix-entry.js');
 	# ---- Patch tray icon to follow dark mode on Linux ----
 	if [[ -f $main_js ]]; then
 		patch_tray_icon_theme "$main_js"
+	fi
+
+	if [[ -f $main_js ]]; then
+		patch_shell_view_background "$main_js"
 	fi
 
 	if [[ -f $main_js ]]; then
