@@ -1,0 +1,85 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+
+const wrapper = path.resolve(__dirname, '../frame-fix-wrapper.js');
+const fakeElectron = path.resolve(__dirname, 'fixtures/fake-electron.js');
+
+function inWrapper(body, argv = []) {
+  const program = `
+    const Module = require('node:module');
+    const load = Module._load;
+    Module._load = function(request, ...rest) {
+      return request === 'electron' ? load.call(this, ${JSON.stringify(fakeElectron)}, ...rest) : load.call(this, request, ...rest);
+    };
+    console.log = () => {};
+    require(${JSON.stringify(wrapper)});
+    const electron = require('electron');
+    const result = (() => { ${body} })();
+    process.stdout.write(JSON.stringify(result));
+  `;
+  return JSON.parse(execFileSync(process.execPath, ['-e', program, '--', ...argv], { encoding: 'utf8' }));
+}
+
+test('app.asar is removed from argv so Figma never imports it', () => {
+  const argv = inWrapper('return process.argv.slice(1);', ['--no-sandbox', '/opt/figma/resources/app.asar', 'figma://file/abc']);
+  assert.deepEqual(argv, ['--no-sandbox', 'figma://file/abc']);
+});
+
+test('the tab strip follows the window background instead of staying transparent', () => {
+  const colors = inWrapper(`
+    const win = new electron.BrowserWindow({ backgroundColor: '#383838' });
+    const shell = new electron.WebContentsView({ webPreferences: { preload: '/app/shell_app_binding_renderer.js' } });
+    const tab = new electron.WebContentsView({ webPreferences: { preload: '/app/web_app_binding_renderer.js' } });
+    shell.setBackgroundColor('#00000000');
+    tab.setBackgroundColor('#00000000');
+    win.contentView.addChildView(shell);
+    win.contentView.addChildView(tab);
+    const attached = shell.background;
+    shell.setBackgroundColor('#00000000');
+    const reset = shell.background;
+    win.setBackgroundColor('#e9e9e9');
+    return { attached, reset, themed: shell.background, tab: tab.background };
+  `);
+  assert.deepEqual(colors, { attached: '#383838', reset: '#383838', themed: '#e9e9e9', tab: '#00000000' });
+});
+
+test('the tray menu is attached even though appindicator never emits right-click', () => {
+  const tray = inWrapper(`
+    const tray = new electron.Tray('/app/assets/tray/iconLight.png');
+    const figma = { electronTray: tray };
+    tray.on('right-click', () => { figma.electronTray?.popUpContextMenu({ items: ['Show App'] }); });
+    return { menu: tray.contextMenu, popups: tray.popups, ownPopUp: Object.hasOwn(tray, 'popUpContextMenu') };
+  `);
+  assert.deepEqual(tray, { menu: { items: ['Show App'] }, popups: 0, ownPopUp: false });
+});
+
+test('the tray icon follows the system theme', () => {
+  const images = inWrapper(`
+    const tray = new electron.Tray('/app/assets/tray/iconLight.png');
+    const dark = tray.image;
+    tray.setImage('/app/assets/tray/iconWithIndicatorLight.png');
+    const indicator = tray.image;
+    electron.nativeTheme.shouldUseDarkColors = false;
+    electron.nativeTheme.emit('updated');
+    const light = tray.image;
+    tray.destroy();
+    return { dark, indicator, light, listeners: electron.nativeTheme.listenerCount('updated') };
+  `);
+  assert.deepEqual(images, {
+    dark: '/app/assets/tray/iconDark.png',
+    indicator: '/app/assets/tray/iconWithIndicatorDark.png',
+    light: '/app/assets/tray/iconWithIndicatorLight.png',
+    listeners: 0,
+  });
+});
+
+test('the tray notification window gets the scrolling and corner fixes', () => {
+  const injected = inWrapper(`
+    const win = new electron.BrowserWindow({ webPreferences: { preload: '/app/tray/tray_binding_renderer.js' } });
+    win.webContents.emit('dom-ready');
+    return { css: win.webContents.css.length, scripts: win.webContents.scripts.length, scroll: win.webContents.css[0].includes('desktop_dropdown_container--scrollContainer') };
+  `);
+  assert.deepEqual(injected, { css: 1, scripts: 1, scroll: true });
+});

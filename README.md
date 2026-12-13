@@ -51,7 +51,7 @@ The build script performs a multi-stage pipeline:
    - Stubs Windows/macOS native modules (`bindings.node`, `desktop_rust.node`) with JS equivalents
    - Spoofs the renderer User-Agent as Windows so Figma enables the desktop/local font flows
    - Starts a built-in Linux font helper and scans system/user font directories
-   - Stops `handleCommandLineArgs` from importing the `app.asar` path Electron leaves in Linux's argv
+   - Removes the `app.asar` path Electron leaves in Linux's argv, which Figma would otherwise import as a file
    - Fixes Linux tray behavior, native frame sizing, menu visibility, and duplicate-tab handling
 3. **Package** — Bundles a matching Electron binary + patched `app.asar` into your chosen format
 4. **Integrate** — On first launch, the AppImage automatically registers a `.desktop` file and `figma://` URI handler
@@ -304,8 +304,13 @@ figma-desktop-linux/
 - **Window shell** — forces native frames, hides the Windows caption buttons, keeps the menu bar hidden by default, and fixes stale content bounds after Linux tiling/maximize events.
 - **Native modules** — redirects `bindings.node` and `desktop_rust.node` imports to `figma-native-stub.js`, including the `bindings_worker.js` utility process used for font enumeration.
 - **Local fonts** — starts a built-in localhost helper at `127.0.0.1:44950` with `/figma/version`, `/figma/font-files`, and `/figma/font-file`, backed by the pure JS scanner in `scripts/font-enum/`.
-- **Linux argument handling** — Figma already skips Chromium switches in `handleCommandLineArgs` on Linux; the patch also skips the `app.asar` path Electron puts in argv, which Figma would otherwise import as a file. The build fails if the handler no longer matches.
-- **Tray integration** — fixes right-click context menus on Linux, adds the persistent **Allow Duplicate Tabs** toggle, and keeps tray notifications debuggable with `FIGMA_DEBUG=1`.
+Fixes that only need Electron APIs run as runtime hooks in `frame-fix-wrapper.js` rather than as edits to Figma's minified code, so they survive Figma releases that rename minified identifiers:
+
+- **Linux argument handling** — drops the `app.asar` path from `process.argv` before Figma reads it, for the first instance and for the arguments a second instance hands over.
+- **Tab strip** — paints the transparent shell view with the window's theme background, and repaints it when the theme changes, so it no longer renders black, white or transparent on Linux compositors.
+- **Tray integration** — attaches the tray menu with `setContextMenu()` because appindicator never emits `right-click`, switches the tray icon between its light and dark variants with the system theme, fixes scrolling and corners in the tray notification dropdown, and keeps it debuggable with `FIGMA_DEBUG=1`.
+
+The remaining edits to `main.js` add the persistent **Allow Duplicate Tabs** toggle and remove Figma's Linux gates around native bindings and fonts.
 - **Package entrypoint** — updates the packaged `package.json` to load `frame-fix-wrapper.js` before Figma's original entry point.
 
 ## Known Limitations

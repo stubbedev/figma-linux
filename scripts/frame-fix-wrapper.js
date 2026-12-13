@@ -5,6 +5,59 @@ const originalRequire = Module.prototype.require;
 console.log('[Frame Fix] Wrapper loaded');
 
 const WIN_USER_AGENT = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
+const IS_LINUX = process.platform === 'linux';
+const SHELL_PRELOAD = 'shell_app_binding_renderer';
+const TRAY_PRELOAD = 'tray_binding_renderer';
+const TRAY_THEMED_ICON = /(icon(?:WithIndicator)?)(?:Dark|Light)(\.png)$/;
+
+// Electron leaves the app.asar path in argv. Figma treats every argument that
+// is not a switch as a figma:// URL or a file to import, both for this process
+// and, through requestSingleInstanceLock, for the instance it hands over to.
+if (IS_LINUX) {
+	process.argv = process.argv.filter((arg, index) => index === 0 || !arg.endsWith('.asar'));
+}
+
+const TRAY_WINDOW_CSS = `
+[class*="desktop_dropdown_container--container"] { border-radius: 0 !important; }
+[class*="desktop_dropdown_container--notificationContainer"] { overflow: visible !important; }
+[class*="desktop_dropdown_container--scrollContainer"] {
+  overflow-y: auto !important; overflow-x: hidden !important; flex: 1 1 0% !important; min-height: 0 !important;
+}
+[class*="scroll_container--clipContainer"] { overflow: visible !important; height: auto !important; pointer-events: auto !important; }
+[class*="scroll_container--scrollContainer"] { overflow: visible !important; height: auto !important; }
+[class*="scroll_container--full"] { height: auto !important; }
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.25); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.4); }
+`;
+
+const TRAY_WINDOW_SCRIPT = `(() => {
+  const release = () => document.querySelectorAll('.js-fullscreen-wheel-event-capture')
+    .forEach(el => el.classList.remove('js-fullscreen-wheel-event-capture'));
+  const observer = new MutationObserver(() => {
+    release();
+    document.querySelectorAll('[class*="desktop_dropdown_container--scrollContainer"]').forEach(el => {
+      el.style.overflowY = 'auto';
+      el.style.flex = '1 1 0%';
+      el.style.minHeight = '0';
+    });
+  });
+  observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+  setTimeout(() => observer.disconnect(), 10000);
+  release();
+})();`;
+
+// Electron colours are #RRGGBB or #AARRGGBB; alpha 00 is fully transparent.
+function isTransparent(color) {
+	return /^#00[0-9a-f]{6}$/i.test(color);
+}
+
+// Figma picks the white (Dark) tray icon only on Windows; follow nativeTheme.
+function themedTrayImage(image, nativeTheme) {
+	if (!IS_LINUX || typeof image !== 'string') return image;
+	return image.replace(TRAY_THEMED_ICON, `$1${nativeTheme.shouldUseDarkColors ? 'Dark' : 'Light'}$2`);
+}
 
 function applyWindowsUserAgent(webContents) {
 	if (process.platform !== 'linux' || !webContents) return;
@@ -20,7 +73,9 @@ function applyWindowsUserAgent(webContents) {
 let PatchedBrowserWindow = null;
 let PatchedWebContentsView = null;
 let PatchedBrowserView = null;
+let PatchedTray = null;
 let patchedSetApplicationMenu = null;
+const shellViews = new WeakSet();
 
 Module.prototype.require = function(id) {
 	const result = originalRequire.apply(this, arguments);
@@ -33,12 +88,39 @@ Module.prototype.require = function(id) {
 			const OriginalWebContentsView = result.WebContentsView;
 			const OriginalBrowserView = result.BrowserView;
 			const OriginalMenu = result.Menu;
+			const OriginalTray = result.Tray;
+			const OriginalBaseWindow = result.BaseWindow;
+			const { nativeTheme } = result;
+			const setViewBackground = OriginalWebContentsView.prototype.setBackgroundColor;
+
+			// The tab strip is a WebContentsView Figma makes transparent so the
+			// window background shows through. Linux compositors render it black
+			// or white instead, so paint it with the window's own background.
+			const paintShellViews = (win, color) => {
+				for (const child of win.contentView.children) {
+					if (!shellViews.has(child)) continue;
+					setViewBackground.call(child, color);
+					console.log(`[Frame Fix] Tab strip painted with window background ${color}`);
+				}
+			};
+			if (IS_LINUX) {
+				const View = result.View;
+				const originalAddChildView = View.prototype.addChildView;
+				View.prototype.addChildView = function(view, ...rest) {
+					const added = originalAddChildView.call(this, view, ...rest);
+					if (shellViews.has(view)) {
+						const win = OriginalBaseWindow.getAllWindows().find(w => w.contentView === this);
+						if (win) paintShellViews(win, win.getBackgroundColor());
+					}
+					return added;
+				};
+			}
 
 			PatchedBrowserWindow = class BrowserWindowWithFrame extends OriginalBrowserWindow {
 				constructor(options) {
 					// Detect tray window by its preload script path
 					const preloadPath = options?.webPreferences?.preload || '';
-					const isTrayWindow = preloadPath.includes('tray_binding_renderer');
+					const isTrayWindow = preloadPath.includes(TRAY_PRELOAD);
 
 					if (isTrayWindow) {
 						console.log('[Frame Fix] Tray notification BrowserWindow detected');
@@ -177,6 +259,13 @@ Module.prototype.require = function(id) {
 							});
 						}
 
+						if (isTrayWindow) {
+							this.webContents.on('dom-ready', () => {
+								this.webContents.insertCSS(TRAY_WINDOW_CSS);
+								this.webContents.executeJavaScript(TRAY_WINDOW_SCRIPT);
+							});
+						}
+
 						// Debug: open DevTools for tray notification window
 						if (isTrayWindow && process.env.FIGMA_DEBUG === '1') {
 							console.log('[Frame Fix] DEBUG: Opening DevTools for tray window');
@@ -188,6 +277,11 @@ Module.prototype.require = function(id) {
 						console.log('[Frame Fix] Linux patches applied');
 					}
 				}
+
+				setBackgroundColor(color) {
+					super.setBackgroundColor(color);
+					if (IS_LINUX) paintShellViews(this, color);
+				}
 			};
 
 			if (OriginalWebContentsView) {
@@ -195,6 +289,15 @@ Module.prototype.require = function(id) {
 					constructor(options) {
 						super(options);
 						applyWindowsUserAgent(this.webContents);
+						if ((options?.webPreferences?.preload || '').includes(SHELL_PRELOAD)) shellViews.add(this);
+					}
+
+					setBackgroundColor(color) {
+						if (IS_LINUX && shellViews.has(this) && isTransparent(color)) {
+							const win = OriginalBaseWindow.getAllWindows().find(w => w.contentView.children.includes(this));
+							if (win) color = win.getBackgroundColor();
+						}
+						super.setBackgroundColor(color);
 					}
 				};
 			}
@@ -207,6 +310,51 @@ Module.prototype.require = function(id) {
 					}
 				};
 			}
+
+			// libappindicator (GNOME, KDE) never emits 'right-click', so Figma's
+			// popUpContextMenu() handler never runs. Capture the menu that handler
+			// builds and attach it with setContextMenu() instead.
+			PatchedTray = class TrayForLinux extends OriginalTray {
+				constructor(image, ...rest) {
+					super(themedTrayImage(image, nativeTheme), ...rest);
+					if (!IS_LINUX) return;
+					this.figmaImage = image;
+					this.followTheme = () => {
+						if (!this.isDestroyed()) super.setImage(themedTrayImage(this.figmaImage, nativeTheme));
+					};
+					nativeTheme.on('updated', this.followTheme);
+				}
+
+				setImage(image) {
+					this.figmaImage = image;
+					super.setImage(themedTrayImage(image, nativeTheme));
+				}
+
+				destroy() {
+					if (this.followTheme) nativeTheme.removeListener('updated', this.followTheme);
+					super.destroy();
+				}
+
+				on(event, listener) {
+					super.on(event, listener);
+					if (IS_LINUX && event === 'right-click') {
+						let menu = null;
+						this.popUpContextMenu = built => { menu = built; };
+						try {
+							listener();
+						} finally {
+							delete this.popUpContextMenu;
+						}
+						if (menu) {
+							this.setContextMenu(menu);
+							console.log('[Frame Fix] Tray context menu attached');
+						} else {
+							console.log('[Frame Fix] Warning: tray right-click handler built no menu');
+						}
+					}
+					return this;
+				}
+			};
 
 			// Copy static methods and properties from original
 			for (const key of Object.getOwnPropertyNames(OriginalBrowserWindow)) {
@@ -247,6 +395,7 @@ Module.prototype.require = function(id) {
 				if (prop === 'BrowserWindow') return PatchedBrowserWindow;
 				if (prop === 'WebContentsView' && PatchedWebContentsView) return PatchedWebContentsView;
 				if (prop === 'BrowserView' && PatchedBrowserView) return PatchedBrowserView;
+				if (prop === 'Tray') return PatchedTray;
 				if (prop === 'Menu') {
 					// Return a proxy for Menu that intercepts setApplicationMenu
 					const originalMenu = target.Menu;
