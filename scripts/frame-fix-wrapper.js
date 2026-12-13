@@ -17,6 +17,25 @@ if (IS_LINUX) {
 	process.argv = process.argv.filter((arg, index) => index === 0 || !arg.endsWith('.asar'));
 }
 
+// Variables that make a process pass for Figma: Electron sets CHROME_DESKTOP
+// to Figma's desktop entry, and the launcher and nixpkgs' Electron wrapper set
+// the rest. A browser started for login inherits them, and Chrome then takes
+// itself for the figma:// handler and drops the login redirect back to Figma.
+const FIGMA_ONLY_ENV = ['CHROME_DESKTOP', 'CHROME_DEVEL_SANDBOX', 'ELECTRON_FORCE_IS_PACKAGED', 'ELECTRON_USE_SYSTEM_TITLE_BAR'];
+
+function openExternalAsHost(url) {
+	const env = { ...process.env };
+	for (const name of FIGMA_ONLY_ENV) delete env[name];
+	return new Promise((resolve, reject) => {
+		const opener = require('child_process').spawn('xdg-open', [url], { env, stdio: 'ignore', detached: true });
+		opener.on('error', error => reject(new Error(`Failed to open ${url} with xdg-open: ${error.message}`)));
+		opener.on('exit', (code, signal) => {
+			if (code === 0) resolve();
+			else reject(new Error(`Failed to open ${url}: xdg-open exited with ${signal ?? `code ${code}`}`));
+		});
+	});
+}
+
 const TRAY_WINDOW_CSS = `
 [class*="desktop_dropdown_container--container"] { border-radius: 0 !important; }
 [class*="desktop_dropdown_container--notificationContainer"] { overflow: visible !important; }
@@ -396,6 +415,14 @@ Module.prototype.require = function(id) {
 				if (prop === 'WebContentsView' && PatchedWebContentsView) return PatchedWebContentsView;
 				if (prop === 'BrowserView' && PatchedBrowserView) return PatchedBrowserView;
 				if (prop === 'Tray') return PatchedTray;
+				if (prop === 'shell' && IS_LINUX) {
+					return new Proxy(target.shell, {
+						get(shellTarget, shellProp) {
+							if (shellProp === 'openExternal') return openExternalAsHost;
+							return Reflect.get(shellTarget, shellProp);
+						}
+					});
+				}
 				if (prop === 'Menu') {
 					// Return a proxy for Menu that intercepts setApplicationMenu
 					const originalMenu = target.Menu;

@@ -57,4 +57,5 @@ module.exports = {
   View, WebContentsView, BaseWindow, BrowserWindow, Tray, nativeTheme,
   BrowserView: undefined,
   Menu: { setApplicationMenu() {} },
+  shell: { openExternal() { throw new Error('the real openExternal must not be used'); }, openPath() { return 'kept'; } },
 };

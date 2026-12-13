@@ -1,12 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const wrapper = path.resolve(__dirname, '../frame-fix-wrapper.js');
 const fakeElectron = path.resolve(__dirname, 'fixtures/fake-electron.js');
 
-function inWrapper(body, argv = []) {
+function inWrapper(body, argv = [], env = process.env) {
   const program = `
     const Module = require('node:module');
     const load = Module._load;
@@ -16,10 +18,9 @@ function inWrapper(body, argv = []) {
     console.log = () => {};
     require(${JSON.stringify(wrapper)});
     const electron = require('electron');
-    const result = (() => { ${body} })();
-    process.stdout.write(JSON.stringify(result));
+    Promise.resolve((() => { ${body} })()).then(result => process.stdout.write(JSON.stringify(result)));
   `;
-  return JSON.parse(execFileSync(process.execPath, ['-e', program, '--', ...argv], { encoding: 'utf8' }));
+  return JSON.parse(execFileSync(process.execPath, ['-e', program, '--', ...argv], { encoding: 'utf8', env }));
 }
 
 test('app.asar is removed from argv so Figma never imports it', () => {
@@ -83,3 +84,49 @@ test('the tray notification window gets the scrolling and corner fixes', () => {
   `);
   assert.deepEqual(injected, { css: 1, scripts: 1, scroll: true });
 });
+
+test('links open through xdg-open without the variables that make the browser pass for Figma', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'figma open external '));
+  try {
+    const record = path.join(bin, 'opened');
+    fs.writeFileSync(path.join(bin, 'xdg-open'),
+      `#!/bin/sh\n{ printf '%s\\n' "$1"; env; } > "${record}"\n`, { mode: 0o755 });
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      CHROME_DESKTOP: 'figma-desktop.desktop',
+      CHROME_DEVEL_SANDBOX: '/electron/chrome-sandbox',
+      ELECTRON_FORCE_IS_PACKAGED: 'true',
+      ELECTRON_USE_SYSTEM_TITLE_BAR: '1',
+      KEPT_FOR_BROWSER: 'yes',
+    };
+    const result = inWrapper(`
+      return electron.shell.openExternal('https://www.figma.com/login?a=1&b=2')
+        .then(() => ({ openPath: electron.shell.openPath() }));
+    `, [], env);
+    assert.deepEqual(result, { openPath: 'kept' });
+    const [url, ...vars] = fs.readFileSync(record, 'utf8').trim().split('\n');
+    assert.equal(url, 'https://www.figma.com/login?a=1&b=2');
+    const names = vars.map(line => line.split('=')[0]);
+    assert.ok(names.includes('KEPT_FOR_BROWSER'));
+    for (const name of ['CHROME_DESKTOP', 'CHROME_DEVEL_SANDBOX', 'ELECTRON_FORCE_IS_PACKAGED', 'ELECTRON_USE_SYSTEM_TITLE_BAR']) {
+      assert.ok(!names.includes(name), `${name} reached the browser`);
+    }
+  } finally {
+    fs.rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test('a failing xdg-open rejects instead of pretending the link opened', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'figma open external '));
+  try {
+    fs.writeFileSync(path.join(bin, 'xdg-open'), '#!/bin/sh\nexit 4\n', { mode: 0o755 });
+    const result = inWrapper(`
+      return electron.shell.openExternal('figma://x').then(() => 'resolved', error => error.message);
+    `, [], { ...process.env, PATH: `${bin}:${process.env.PATH}` });
+    assert.equal(result, 'Failed to open figma://x: xdg-open exited with code 4');
+  } finally {
+    fs.rmSync(bin, { recursive: true, force: true });
+  }
+});
+
