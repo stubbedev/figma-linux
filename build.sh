@@ -44,7 +44,7 @@ readonly DESCRIPTION='Figma Desktop for Linux'
 # and auth flows fail with errors like "Unable to load preload script". Detect
 # the version embedded in Figma.exe at build time; this constant is only the
 # fallback when detection fails.
-readonly FALLBACK_ELECTRON_VERSION='44.11.5'
+readonly FALLBACK_ELECTRON_VERSION='45.7.0'
 
 # Figma download URLs
 readonly FIGMA_RELEASES_URL='https://desktop.figma.com/win/RELEASES'

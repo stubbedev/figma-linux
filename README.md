@@ -150,8 +150,8 @@ chmod +x figma-desktop-*.AppImage
 ./build.sh --exe /path/to/FigmaSetup.exe
 
 # Build an exact release from its versioned package (skip the installer)
-# e.g. https://desktop.figma.com/win/build/Figma-126.12.8-full.nupkg
-./build.sh --nupkg /path/to/Figma-126.12.8-full.nupkg
+# e.g. https://desktop.figma.com/win/build/Figma-126.13.5-full.nupkg
+./build.sh --nupkg /path/to/Figma-126.13.5-full.nupkg
 
 # Keep intermediate build files for debugging
 ./build.sh --clean no
