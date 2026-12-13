@@ -256,7 +256,7 @@ parse_arguments() {
 check_dependencies() {
 	echo 'Checking dependencies...'
 	local deps_to_install=''
-	local common_deps='7z wget curl convert'
+	local common_deps='7z wget curl convert wrestool'
 	local all_deps="$common_deps"
 
 	# Add format-specific dependencies
@@ -268,12 +268,12 @@ check_dependencies() {
 	# Command-to-package mappings per distro family
 	declare -A debian_pkgs=(
 		[7z]='p7zip-full' [wget]='wget' [curl]='curl'
-		[convert]='imagemagick'
+		[convert]='imagemagick' [wrestool]='icoutils'
 		[dpkg-deb]='dpkg-dev' [rpmbuild]='rpm'
 	)
 	declare -A rpm_pkgs=(
 		[7z]='7zip' [wget]='wget' [curl]='curl'
-		[convert]='ImageMagick'
+		[convert]='ImageMagick' [wrestool]='icoutils'
 		[dpkg-deb]='dpkg' [rpmbuild]='rpm-build'
 	)
 
@@ -1295,76 +1295,46 @@ stage_electron() {
 process_icons() {
 	section_header 'Icon Processing'
 
+	local magick_cmd
+	if ! magick_cmd=$(command -v magick || command -v convert); then
+		echo 'ImageMagick (magick or convert) is required for icon processing' >&2
+		exit 1
+	fi
+
 	cd "$work_dir" || exit 1
 
-	# Find ImageMagick command
-	local magick_cmd=''
-	command -v magick &> /dev/null && magick_cmd='magick'
-	[[ -z $magick_cmd ]] && command -v convert &> /dev/null && magick_cmd='convert'
-
-	# Extract icon from the .ico file included in the installer
-	# Use ImageMagick because icotool fails on Figma's non-standard .ico format
-	local ico_path="$figma_extract_dir/setupIcon.ico"
-	if [[ -f $ico_path && -n $magick_cmd ]]; then
-		echo "Extracting icons from setupIcon.ico using $magick_cmd..."
-		if $magick_cmd "$ico_path" figma_icon.png 2>/dev/null; then
-			echo "Icons extracted to $work_dir"
-		else
-			echo 'Warning: Failed to convert setupIcon.ico'
-		fi
-	elif [[ -f $ico_path ]]; then
-		echo 'Trying icotool for icon extraction...'
-		cp "$ico_path" figma.ico || true
-		icotool -x figma.ico 2>/dev/null || echo 'Warning: icotool also failed on this .ico'
-	else
-		echo 'setupIcon.ico not found, trying to extract from Figma.exe...'
-		local exe_path="$figma_extract_dir/lib/net45/Figma.exe"
-		if [[ -f $exe_path ]]; then
-			if command -v wrestool &> /dev/null; then
-				if wrestool -x -t 14 "$exe_path" -o figma.ico 2>/dev/null; then
-					if [[ -n $magick_cmd ]]; then
-						$magick_cmd figma.ico figma_icon.png 2>/dev/null || true
-					else
-						icotool -x figma.ico 2>/dev/null || true
-					fi
-				else
-					echo 'Warning: could not extract icons from Figma.exe'
-				fi
-			fi
-		fi
+	# Figma.exe carries the app icon in every input, installer or nupkg alike.
+	local exe_path="$figma_extract_dir/lib/net45/Figma.exe"
+	echo "Extracting the app icon from $exe_path..."
+	if ! wrestool -x -t 14 "$exe_path" -o figma.ico; then
+		echo "Failed to extract the icon resource from $exe_path" >&2
+		exit 1
+	fi
+	if ! "$magick_cmd" figma.ico figma_icon.png; then
+		echo 'Failed to convert figma.ico to PNG' >&2
+		exit 1
+	fi
+	if ! compgen -G 'figma_icon*.png' > /dev/null; then
+		echo "No icon images were extracted from $exe_path" >&2
+		exit 1
 	fi
 
-	# Process tray icons from the app.asar
-	echo 'Processing tray icon files for Linux...'
+	# Tray icons live in Electron's resources directory, made opaque so they
+	# stay visible on Linux panels.
 	local tray_src="$app_staging_dir/app.asar.contents/assets/tray"
-	if [[ -d $tray_src ]]; then
-		echo 'Copying tray icons to Electron resources...'
-		cp "$tray_src/"*.png "$electron_resources_dest/" 2>/dev/null || \
-			echo 'Warning: No tray icon files found'
-
-		# Find ImageMagick command
-		local magick_cmd=''
-		command -v magick &> /dev/null && magick_cmd='magick'
-		[[ -z $magick_cmd ]] && command -v convert &> /dev/null && magick_cmd='convert'
-
-		if [[ -n $magick_cmd ]]; then
-			echo "Processing tray icons for Linux visibility (using $magick_cmd)..."
-			local icon_file icon_name
-			for icon_file in "$electron_resources_dest"/icon*.png; do
-				[[ ! -f $icon_file ]] && continue
-				icon_name=$(basename "$icon_file")
-				if "$magick_cmd" "$icon_file" -channel A -fx 'a>0?1:0' +channel \
-					"PNG32:$icon_file" 2>/dev/null; then
-					echo "  Processed $icon_name (100% opaque)"
-				else
-					echo "  Failed to process $icon_name"
-				fi
-			done
-			echo 'Tray icon files copied and processed'
-		else
-			echo 'Warning: ImageMagick not found - tray icons may appear invisible'
-		fi
+	if ! compgen -G "$tray_src/icon*.png" > /dev/null; then
+		echo "No tray icons found in $tray_src" >&2
+		exit 1
 	fi
+	local icon_file
+	for icon_file in "$tray_src"/icon*.png; do
+		if ! "$magick_cmd" "$icon_file" -channel A -fx 'a>0?1:0' +channel \
+			"PNG32:$electron_resources_dest/${icon_file##*/}"; then
+			echo "Failed to process tray icon $icon_file" >&2
+			exit 1
+		fi
+	done
+	echo 'Tray icons processed'
 
 	cd "$project_root" || exit 1
 	section_footer 'Icon Processing'

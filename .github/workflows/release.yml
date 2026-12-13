@@ -101,7 +101,7 @@ jobs:
           node-version: '24'
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y p7zip-full imagemagick dpkg-dev rpm
+        run: sudo apt-get update && sudo apt-get install -y p7zip-full imagemagick icoutils dpkg-dev rpm
 
       - name: Fetch the pinned Figma package
         id: fetch
