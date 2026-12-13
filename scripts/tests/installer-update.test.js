@@ -107,7 +107,48 @@ test('builder preserves relative --exe inside build before cleaning, without net
   assert.match(stdout, /selected_version: 126\.10\.10/);
   assert.deepEqual(await fs.readFile(path.join(project, 'build/FigmaSetup.exe')), await fs.readFile(installer));
   await assert.rejects(fs.access(path.join(project, 'build/stale-marker')));
-  assert.equal((await fs.readdir(project)).filter(name => name.startsWith('.figma-installer.')).length, 0);
+  assert.equal((await fs.readdir(project)).filter(name => name.startsWith('.figma-input.')).length, 0);
+});
+
+test('builder uses a local --nupkg directly, without the installer or network access', async () => {
+  const project = path.join(temp, 'nupkg project');
+  await fs.mkdir(path.join(project, 'build'), { recursive: true });
+  await fs.copyFile(path.join(temp, 'Figma-126.10.10-full.nupkg'), path.join(project, 'build/Figma-126.10.10-full.nupkg'));
+  await fs.writeFile(path.join(project, 'build/stale-marker'), 'old build');
+  const { stdout } = await shell(`source "$1/build.sh"
+    cd "$2"
+    project_root=$PWD
+    work_dir="$PWD/build"
+    app_staging_dir="$work_dir/electron-app"
+    local_nupkg_path='build/Figma-126.10.10-full.nupkg'
+    curl() { echo 'Unexpected network request' >&2; return 99; }
+    setup_work_directory
+    resolve_figma_version
+    download_figma_installer
+    [[ $version == '126.10.10' ]]
+    [[ $(cat "$figma_extract_dir/payload.txt") == fixture ]]`, [project]);
+  assert.match(stdout, /selected_version: 126\.10\.10/);
+  await assert.rejects(fs.access(path.join(project, 'build/stale-marker')));
+  await assert.rejects(fs.access(path.join(project, 'build/FigmaSetup.exe')));
+  assert.equal((await fs.readdir(project)).filter(name => name.startsWith('.figma-input.')).length, 0);
+});
+
+test('builder rejects a --nupkg whose name carries no Figma version', async () => {
+  const project = path.join(temp, 'unversioned nupkg project');
+  await fs.mkdir(project);
+  await fs.copyFile(path.join(temp, 'Figma-126.10.10-full.nupkg'), path.join(project, 'figma.nupkg'));
+  await assert.rejects(shell(`source "$1/build.sh"
+    project_root=$2
+    work_dir="$2/build"
+    app_staging_dir="$work_dir/electron-app"
+    local_nupkg_path="$2/figma.nupkg"
+    setup_work_directory
+    download_figma_installer`, [project]), /Invalid Figma package name: figma\.nupkg/);
+});
+
+test('builder refuses --exe together with --nupkg', async () => {
+  await assert.rejects(shell(`source "$1/build.sh"
+    parse_arguments --exe a.exe --nupkg Figma-1.2.3-full.nupkg`), /Use either --exe or --nupkg, not both/);
 });
 
 test('missing local installer is rejected before previous build is removed', async () => {

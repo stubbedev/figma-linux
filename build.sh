@@ -19,6 +19,7 @@ build_format=''  # Will be set based on distro if not specified
 cleanup_action='yes'
 perform_cleanup=false
 local_exe_path=''
+local_nupkg_path=''
 original_user=''
 original_home=''
 project_root=''
@@ -190,7 +191,7 @@ parse_arguments() {
 
 	while (( $# > 0 )); do
 		case "$1" in
-			-b|--build|-c|--clean|-e|--exe)
+			-b|--build|-c|--clean|-e|--exe|-n|--nupkg)
 				if [[ -z ${2:-} || $2 == -* ]]; then
 					echo "Error: Argument for $1 is missing" >&2
 					exit 1
@@ -199,15 +200,17 @@ parse_arguments() {
 					-b|--build) build_format="$2" ;;
 					-c|--clean) cleanup_action="$2" ;;
 					-e|--exe) local_exe_path="$2" ;;
+					-n|--nupkg) local_nupkg_path="$2" ;;
 				esac
 				shift 2
 				;;
 			-h|--help)
-				echo "Usage: $0 [--build deb|rpm|appimage] [--clean yes|no] [--exe /path/to/FigmaSetup.exe]"
+				echo "Usage: $0 [--build deb|rpm|appimage] [--clean yes|no] [--exe /path/to/FigmaSetup.exe | --nupkg /path/to/Figma-VERSION-full.nupkg]"
 				echo '  --build: Specify the build format (deb, rpm, or appimage).'
 				echo "           Default: auto-detected based on distro (current: $build_format)"
 				echo '  --clean: Specify whether to clean intermediate build files (yes or no). Default: yes'
 				echo '  --exe:   Use a local Figma installer exe instead of downloading'
+				echo '  --nupkg: Use a local Figma-VERSION-full.nupkg instead of downloading'
 				exit 0
 				;;
 			*)
@@ -232,6 +235,10 @@ parse_arguments() {
 		echo "Warning: Building .deb package on non-Debian system ($distro_family). This may fail." >&2
 	elif [[ $build_format == 'rpm' && $distro_family != 'rpm' ]]; then
 		echo "Warning: Building .rpm package on non-RPM system ($distro_family). This may fail." >&2
+	fi
+	if [[ -n $local_exe_path && -n $local_nupkg_path ]]; then
+		echo 'Use either --exe or --nupkg, not both.' >&2
+		exit 1
 	fi
 	if [[ $cleanup_action != 'yes' && $cleanup_action != 'no' ]]; then
 		echo "Invalid cleanup option specified: '$cleanup_action'. Must be 'yes' or 'no'." >&2
@@ -333,29 +340,37 @@ check_dependencies() {
 }
 
 setup_work_directory() {
-	# Preserve --exe before clearing build/, including relative paths and symlinks.
-	local saved_installer=''
-	if [[ -n $local_exe_path ]]; then
-		if [[ ! -f $local_exe_path ]]; then
-			echo "Local installer file not found: $local_exe_path" >&2
+	# Preserve --exe/--nupkg before clearing build/, including relative paths and symlinks.
+	local local_input=${local_exe_path:-$local_nupkg_path} saved_input='' input_name=''
+	if [[ -n $local_input ]]; then
+		if [[ ! -f $local_input ]]; then
+			echo "Local Figma package not found: $local_input" >&2
 			exit 1
 		fi
-		saved_installer=$(mktemp "$project_root/.figma-installer.XXXXXX") || exit 1
-		if ! cp -- "$local_exe_path" "$saved_installer"; then
-			rm -f -- "$saved_installer"
+		saved_input=$(mktemp "$project_root/.figma-input.XXXXXX") || exit 1
+		if ! cp -- "$local_input" "$saved_input"; then
+			rm -f -- "$saved_input"
 			exit 1
 		fi
 	fi
 	if ! rm -rf -- "$work_dir" || ! mkdir -p "$app_staging_dir"; then
-		[[ -z $saved_installer ]] || rm -f -- "$saved_installer"
+		[[ -z $saved_input ]] || rm -f -- "$saved_input"
 		exit 1
 	fi
-	if [[ -n $saved_installer ]]; then
-		if ! mv -- "$saved_installer" "$work_dir/$figma_exe_filename"; then
-			rm -f -- "$saved_installer"
-			exit 1
-		fi
-		local_exe_path="$work_dir/$figma_exe_filename"
+	[[ -n $saved_input ]] || return 0
+	if [[ -n $local_exe_path ]]; then
+		input_name=$figma_exe_filename
+	else
+		input_name=$(basename -- "$local_nupkg_path")
+	fi
+	if ! mv -- "$saved_input" "$work_dir/$input_name"; then
+		rm -f -- "$saved_input"
+		exit 1
+	fi
+	if [[ -n $local_exe_path ]]; then
+		local_exe_path="$work_dir/$input_name"
+	else
+		local_nupkg_path="$work_dir/$input_name"
 	fi
 }
 
@@ -510,8 +525,8 @@ resolve_figma_version() {
 	section_header 'Resolving Figma Version'
 
 	figma_download_url="$FIGMA_EXE_URL"
-	if [[ -n $local_exe_path ]]; then
-		echo 'Using local installer; skipping online RELEASES lookup.'
+	if [[ -n $local_exe_path || -n $local_nupkg_path ]]; then
+		echo 'Using local Figma package; skipping online RELEASES lookup.'
 	elif manifest_version=$(figma_fetch_manifest_version "$FIGMA_RELEASES_URL"); then
 		echo "manifest_version: $manifest_version"
 	else
@@ -522,17 +537,37 @@ resolve_figma_version() {
 	section_footer 'Resolving Figma Version'
 }
 
+# Extract a Figma-VERSION-full.nupkg into figma_extract_dir and set version.
+extract_figma_nupkg() {
+	local nupkg_path=$1
+	installer_version=$(figma_version_from_nupkg "$(basename -- "$nupkg_path")") || exit 1
+	version=$installer_version
+	echo "Extracting $nupkg_path into $figma_extract_dir..."
+	mkdir -p "$figma_extract_dir" || exit 1
+	if ! 7z x -y "$nupkg_path" -o"$figma_extract_dir"; then
+		echo "Failed to extract $nupkg_path" >&2
+		exit 1
+	fi
+	echo 'Resources extracted from nupkg'
+}
+
 download_figma_installer() {
 	section_header 'Download Figma Installer'
+
+	figma_extract_dir="$work_dir/figma-extract"
+	if [[ -n $local_nupkg_path ]]; then
+		echo "Using local Figma package: $local_nupkg_path"
+		echo "Package SHA-256: $(sha256sum "$local_nupkg_path" | cut -d' ' -f1)"
+		extract_figma_nupkg "$local_nupkg_path"
+		echo "selected_version: $version"
+		section_footer 'Download Figma Installer'
+		return
+	fi
 
 	local figma_exe_path="$work_dir/$figma_exe_filename"
 
 	if [[ -n $local_exe_path ]]; then
 		echo "Using local Figma installer: $local_exe_path"
-		if [[ ! -f $local_exe_path ]]; then
-			echo "Local installer file not found: $local_exe_path" >&2
-			exit 1
-		fi
 		# setup_work_directory has already preserved this installer in build/.
 		if [[ $local_exe_path != "$figma_exe_path" ]]; then
 			cp -- "$local_exe_path" "$figma_exe_path" || exit 1
@@ -549,43 +584,22 @@ download_figma_installer() {
 
 	local nupkg_name
 	nupkg_name=$(figma_installer_nupkg "$figma_exe_path") || exit 1
-	installer_version=$(figma_version_from_nupkg "$nupkg_name") || exit 1
-	version=$installer_version
 	echo "manifest_version: ${manifest_version:-unavailable (or local installer)}"
-	echo "installer_version: $installer_version"
-	echo "selected_version: $version"
 	echo "Installer SHA-256: $(sha256sum "$figma_exe_path" | cut -d' ' -f1)"
-	if [[ -n $manifest_version && $manifest_version != "$installer_version" ]]; then
-		echo "Warning: RELEASES ($manifest_version) and installer ($installer_version) differ; using installer version." >&2
-	fi
 
 	echo "Extracting resources from $figma_exe_filename..."
-	figma_extract_dir="$work_dir/figma-extract"
 	mkdir -p "$figma_extract_dir" || exit 1
-
 	if ! 7z x -y "$figma_exe_path" -o"$figma_extract_dir"; then
 		echo 'Failed to extract installer' >&2
 		exit 1
 	fi
-
-	cd "$figma_extract_dir" || exit 1
-	local nupkg_path_relative="./$nupkg_name"
-
-	if [[ ! -f $nupkg_path_relative ]]; then
-		echo "Could not find Figma nupkg file in $figma_extract_dir" >&2
-		cd "$project_root" || exit 1
-		exit 1
+	extract_figma_nupkg "$figma_extract_dir/$nupkg_name"
+	echo "installer_version: $installer_version"
+	echo "selected_version: $version"
+	if [[ -n $manifest_version && $manifest_version != "$installer_version" ]]; then
+		echo "Warning: RELEASES ($manifest_version) and installer ($installer_version) differ; using installer version." >&2
 	fi
-	echo "Found nupkg: $nupkg_path_relative (in $figma_extract_dir)"
 
-	if ! 7z x -y "$nupkg_path_relative"; then
-		echo 'Failed to extract nupkg' >&2
-		cd "$project_root" || exit 1
-		exit 1
-	fi
-	echo 'Resources extracted from nupkg'
-
-	cd "$project_root" || exit 1
 	section_footer 'Download Figma Installer'
 }
 
