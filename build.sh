@@ -700,6 +700,91 @@ console.log('Extracted: ' + extracted + ' files, Skipped: ' + skipped + ' (unpac
 	section_footer 'Extracting app.asar'
 }
 
+# Fix the tray notification dropdown on Linux (border radius, scrolling) and
+# open its DevTools when FIGMA_DEBUG=1. Injected into main.js because the
+# BrowserWindow monkey-patch does not reach the tray window.
+patch_tray_window() {
+	echo 'Patching tray notification window (CSS fixes + debug DevTools)...'
+	node - "$1" << 'EOFTRAYWINDOW'
+const fs = require('fs');
+const file = process.argv[2];
+let code = fs.readFileSync(file, 'utf8');
+
+//   VAR.setAlwaysOnTop(!0,"pop-up-menu"),VAR.webContents.on("will-navigate"
+const m = code.match(/(\w+)\.setAlwaysOnTop\(!0,"pop-up-menu"\),\1\.webContents\.on\("will-navigate"/);
+if (!m) {
+  console.error('Warning: Tray window pattern not found - Figma may have updated');
+  process.exit(0);
+}
+const trayVar = m[1];
+if (code.includes(trayVar + '.webContents.insertCSS(')) {
+  console.log('Tray notification CSS patch already applied - skipping');
+  process.exit(0);
+}
+
+const cssCode = `
+[class*="desktop_dropdown_container--container"] {
+  border-radius: 0 !important;
+}
+[class*="desktop_dropdown_container--notificationContainer"] {
+  overflow: visible !important;
+}
+[class*="desktop_dropdown_container--scrollContainer"] {
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+}
+[class*="scroll_container--clipContainer"] {
+  overflow: visible !important;
+  height: auto !important;
+  pointer-events: auto !important;
+}
+[class*="scroll_container--scrollContainer"] {
+  overflow: visible !important;
+  height: auto !important;
+}
+[class*="scroll_container--full"] {
+  height: auto !important;
+}
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.25); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.4); }
+`.replace(/\n/g, ' ');
+
+const jsCode = `
+(function fixScroll() {
+  const observer = new MutationObserver(() => {
+    document.querySelectorAll('.js-fullscreen-wheel-event-capture').forEach(el => {
+      el.classList.remove('js-fullscreen-wheel-event-capture');
+    });
+    document.querySelectorAll('[class*="scrollContainer--E33Ej"], [class*="desktop_dropdown_container--scrollContainer"]').forEach(el => {
+      el.style.overflowY = 'auto';
+      el.style.flex = '1 1 0%';
+      el.style.minHeight = '0';
+    });
+  });
+  observer.observe(document.body || document.documentElement, {
+    childList: true, subtree: true
+  });
+  setTimeout(() => observer.disconnect(), 10000);
+  document.querySelectorAll('.js-fullscreen-wheel-event-capture').forEach(el => {
+    el.classList.remove('js-fullscreen-wheel-event-capture');
+  });
+})();
+`.replace(/\n/g, ' ');
+
+const cssInject = trayVar + '.webContents.on("dom-ready",()=>{' + trayVar + '.webContents.insertCSS(' + JSON.stringify(cssCode) + ');' + trayVar + '.webContents.executeJavaScript(' + JSON.stringify(jsCode) + ')})';
+const devToolsInject = 'process.env.FIGMA_DEBUG==="1"&&' + trayVar + '.webContents.on("dom-ready",()=>{' + trayVar + '.webContents.openDevTools({mode:"detach"})})';
+const anchor = trayVar + '.setAlwaysOnTop(!0,"pop-up-menu"),';
+const at = m.index + anchor.length;
+code = code.slice(0, at) + cssInject + ',' + devToolsInject + ',' + code.slice(at);
+fs.writeFileSync(file, code);
+console.log('Tray notification CSS fixes + DevTools debug patch applied');
+EOFTRAYWINDOW
+}
+
 patch_app_asar() {
 	section_header 'Patching app.asar'
 
@@ -1044,101 +1129,8 @@ if (m) {
 "
 	fi
 
-	# ---- Patch tray window: CSS fixes + DevTools debug support ----
-	# Fix notification dropdown: remove border-radius, fix scroll, and
-	# when FIGMA_DEBUG=1, open DevTools for the tray notification window.
-	# Injected directly into main.js (monkey-patch doesn't reach tray window).
-	echo 'Patching tray notification window (CSS fixes + debug DevTools)...'
 	if [[ -f $main_js ]]; then
-		node -e "
-const fs = require('fs');
-let code = fs.readFileSync('$main_js', 'utf8');
-
-// Regex to match: VAR.setAlwaysOnTop(!0,"pop-up-menu"),VAR.webContents.on("will-navigate"
-// The variable name may change across Figma versions
-const trayVarPattern = /(\w+)\.setAlwaysOnTop\(!0,"pop-up-menu"\),\1\.webContents\.on\("will-navigate"/;
-const trayVarMatch = code.match(trayVarPattern);
-const trayVar = trayVarMatch ? trayVarMatch[1] : 't';
-const oldPattern = trayVar + '.setAlwaysOnTop(!0,\"pop-up-menu\"),' + trayVar + '.webContents.on(\"will-navigate\"';
-
-// CSS to fix notification dropdown on Linux:
-// 1. Remove border-radius on outer container
-// 2. Fix scroll: the scrollContainer--E33Ej needs to actually scroll
-// 3. Override overflow:hidden on parents that block scrolling
-// 4. Disable Figma's JS wheel-event capture that breaks native scroll
-const cssCode = \`
-[class*=\"desktop_dropdown_container--container\"] {
-  border-radius: 0 !important;
-}
-[class*=\"desktop_dropdown_container--notificationContainer\"] {
-  overflow: visible !important;
-}
-[class*=\"desktop_dropdown_container--scrollContainer\"] {
-  overflow-y: auto !important;
-  overflow-x: hidden !important;
-  flex: 1 1 0% !important;
-  min-height: 0 !important;
-}
-[class*=\"scroll_container--clipContainer\"] {
-  overflow: visible !important;
-  height: auto !important;
-  pointer-events: auto !important;
-}
-[class*=\"scroll_container--scrollContainer\"] {
-  overflow: visible !important;
-  height: auto !important;
-}
-[class*=\"scroll_container--full\"] {
-  height: auto !important;
-}
-::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.25); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.4); }
-\`.replace(/\\n/g, ' ');
-
-// JS to disable Figma's wheel-event capture that blocks native scrolling
-const jsCode = \`
-(function fixScroll() {
-  // Re-run on DOM changes since Figma renders dynamically
-  const observer = new MutationObserver(() => {
-    // Remove the wheel capture class so native scroll works
-    document.querySelectorAll('.js-fullscreen-wheel-event-capture').forEach(el => {
-      el.classList.remove('js-fullscreen-wheel-event-capture');
-    });
-    // Ensure scrollContainer actually scrolls
-    document.querySelectorAll('[class*="scrollContainer--E33Ej"], [class*="desktop_dropdown_container--scrollContainer"]').forEach(el => {
-      el.style.overflowY = 'auto';
-      el.style.flex = '1 1 0%';
-      el.style.minHeight = '0';
-    });
-  });
-  observer.observe(document.body || document.documentElement, {
-    childList: true, subtree: true
-  });
-  // Initial run
-  setTimeout(() => observer.disconnect(), 10000); // cleanup after 10s
-  document.querySelectorAll('.js-fullscreen-wheel-event-capture').forEach(el => {
-    el.classList.remove('js-fullscreen-wheel-event-capture');
-  });
-})();
-\`.replace(/\\n/g, ' ');
-
-const cssInject = trayVar + '.webContents.on(\"dom-ready\",()=>{' + trayVar + '.webContents.insertCSS(' + JSON.stringify(cssCode) + ');' + trayVar + '.webContents.executeJavaScript(' + JSON.stringify(jsCode) + ')})';
-const devToolsInject = 'process.env.FIGMA_DEBUG===\"1\"&&' + trayVar + '.webContents.on(\"dom-ready\",()=>{' + trayVar + '.webContents.openDevTools({mode:\"detach\"})})';
-
-const newPattern = trayVar + '.setAlwaysOnTop(!0,\"pop-up-menu\"),' + cssInject + ',' + devToolsInject + ',' + trayVar + '.webContents.on(\"will-navigate\"';
-
-if (code.includes(oldPattern)) {
-  code = code.replace(oldPattern, newPattern);
-  fs.writeFileSync('$main_js', code);
-  console.log('Tray notification CSS fixes + DevTools debug patch applied');
-} else if (code.includes(trayVar + '.setAlwaysOnTop(!0,\"pop-up-menu\")') && code.includes('insertCSS')) {
-  console.log('Tray notification CSS patch already applied - skipping');
-} else {
-  console.error('Warning: Tray window pattern not found');
-}
-"
+		patch_tray_window "$main_js"
 	fi
 
 	cd "$project_root" || exit 1
