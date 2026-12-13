@@ -11,6 +11,10 @@ on:
       - 'scripts/launcher-common.sh'
       - 'scripts/build-*.sh'
       - 'scripts/appimage-toolchain.sh'
+      - 'scripts/update-figma-source.sh'
+      - 'scripts/fetch-figma-source.sh'
+      - 'scripts/font-enum/**'
+      - 'scripts/figma-native-stub.js'
       - '.github/workflows/installer-update-tests.yml'
   pull_request:
     paths:
@@ -21,6 +25,10 @@ on:
       - 'scripts/launcher-common.sh'
       - 'scripts/build-*.sh'
       - 'scripts/appimage-toolchain.sh'
+      - 'scripts/update-figma-source.sh'
+      - 'scripts/fetch-figma-source.sh'
+      - 'scripts/font-enum/**'
+      - 'scripts/figma-native-stub.js'
       - '.github/workflows/installer-update-tests.yml'
   workflow_dispatch:
 
@@ -42,6 +50,6 @@ jobs:
       - name: Test installer updates and launcher selection without upstream downloads
         run: node --test scripts/tests/*.test.js scripts/font-enum/tests/*.test.js
       - name: Lint version discovery and launcher scripts
-        run: shellcheck -x figma-version-tool.sh scripts/figma-version-common.sh scripts/launcher-common.sh
+        run: shellcheck -x figma-version-tool.sh scripts/figma-version-common.sh scripts/launcher-common.sh scripts/update-figma-source.sh scripts/fetch-figma-source.sh nix/launcher.sh
       - name: Download verified tooling and build a minimal AppImage without FUSE
         run: bash scripts/tests/appimage-smoke.sh

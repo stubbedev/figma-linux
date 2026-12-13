@@ -1,0 +1,163 @@
+name: release
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  push:
+    branches: [master]
+    paths: [nix/source.json]
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Rebuild the pinned release and replace its packages
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+      version: ${{ steps.pin.outputs.version }}
+      electron: ${{ steps.pin.outputs.electron }}
+      publish: ${{ steps.release.outputs.publish }}
+      exists: ${{ steps.release.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Install archive tools
+        if: github.event_name != 'push'
+        run: sudo apt-get update && sudo apt-get install -y p7zip-full
+
+      - name: Pin the latest Figma release
+        if: github.event_name != 'push'
+        run: scripts/update-figma-source.sh
+
+      - name: Commit the new pin
+        id: pin
+        run: |
+          version=$(jq -er '.version' nix/source.json)
+          electron=$(jq -er '.electron' nix/source.json)
+          if ! git diff --quiet -- nix/source.json; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "build: update Figma to $version" \
+              -m "Pinned from the Figma RELEASES manifest. Figma.exe embeds Electron $electron." \
+              -- nix/source.json
+            git push origin HEAD:master
+          fi
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "version=$version"
+            echo "electron=$electron"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Decide whether to publish
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.pin.outputs.version }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          if output=$(gh release view "$VERSION" --json tagName 2>&1); then
+            exists=true
+          elif [[ $output == *'release not found'* ]]; then
+            exists=false
+          else
+            echo "$output" >&2
+            exit 1
+          fi
+          publish=false
+          if [[ $exists == false || $REBUILD == true ]]; then
+            publish=true
+          fi
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  packages:
+    needs: bump
+    if: needs.bump.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        format: [appimage, deb, rpm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y p7zip-full imagemagick dpkg-dev rpm
+
+      - name: Fetch the pinned Figma package
+        id: fetch
+        run: echo "nupkg=$(scripts/fetch-figma-source.sh "$RUNNER_TEMP")" >> "$GITHUB_OUTPUT"
+
+      - name: Build ${{ matrix.format }}
+        run: ./build.sh --build '${{ matrix.format }}' --nupkg '${{ steps.fetch.outputs.nupkg }}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: figma-desktop-${{ matrix.format }}
+          path: |
+            figma-desktop-*.AppImage
+            figma-desktop_*.deb
+            figma-desktop-*.rpm
+          if-no-files-found: error
+
+  nix:
+    needs: bump
+    if: needs.bump.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.sha }}
+
+      - uses: cachix/install-nix-action@v31
+
+      - name: Check the flake
+        run: nix flake check
+
+      - name: Build the Nix package
+        run: nix build .#figma-desktop -L
+
+  release:
+    needs: [bump, packages, nix]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: figma-desktop-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.bump.outputs.version }}
+          ELECTRON: ${{ needs.bump.outputs.electron }}
+          SHA: ${{ needs.bump.outputs.sha }}
+          EXISTS: ${{ needs.bump.outputs.exists }}
+        run: |
+          if [[ $EXISTS == true ]]; then
+            gh release upload "$VERSION" dist/* --clobber
+          else
+            gh release create "$VERSION" dist/* --target "$SHA" --title "Figma $VERSION" --generate-notes \
+              --notes "Figma Desktop $VERSION for Linux, running on Electron $ELECTRON. Install the AppImage, the .deb or the .rpm, or use the Nix flake."
+          fi
