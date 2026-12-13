@@ -26,7 +26,7 @@ update_figma_source() {
 	figma_extract_dir="$work/extract"
 	extract_figma_nupkg "$nupkg" > /dev/null
 	electron=$(figma_electron_version_from_exe "$figma_extract_dir/lib/net45/Figma.exe")
-	hash="sha256-$(openssl dgst -sha256 -binary "$nupkg" | base64 -w 0)"
+	hash=$(figma_sri_hash "$nupkg")
 
 	staged=$(mktemp "$source_json.XXXXXX")
 	if ! jq -n --arg version "$latest" --arg url "$url" --arg hash "$hash" --arg electron "$electron" \

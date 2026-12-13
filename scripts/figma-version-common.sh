@@ -71,3 +71,10 @@ figma_electron_version_from_exe() {
 	found=${found%%$'\n'*}
 	printf '%s\n' "${found#Electron/}"
 }
+
+# Print the SRI (sha256-BASE64) hash Nix uses for a file.
+figma_sri_hash() {
+	local digest
+	digest=$(openssl dgst -sha256 -binary -- "$1" | base64 -w 0) || return 1
+	printf 'sha256-%s\n' "$digest"
+}
