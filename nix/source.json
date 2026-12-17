@@ -1,6 +1,6 @@
 {
-  "version": "126.13.5",
-  "url": "https://desktop.figma.com/win/build/Figma-126.13.5-full.nupkg",
-  "hash": "sha256-V6xt4ZWFMYflVBOeXHKk3VUdYAZH+nGv0Yf4HlcIJEI=",
-  "electron": "45.7.0"
+  "version": "126.13.7",
+  "url": "https://desktop.figma.com/win/build/Figma-126.13.7-full.nupkg",
+  "hash": "sha256-+afL3MuEm3YH/ycJilVBGh/Y/8hcc+2EG8TzIZvTgQw=",
+  "electron": "45.8.0"
 }
